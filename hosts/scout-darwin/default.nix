@@ -133,7 +133,6 @@ in
 
   programs.fish.enable = true;
   services.emacs.enable = true;
-  services.tailscale.enable = true;
 
   users.knownUsers = [ "wyli" ];
   users.users.wyli = {
