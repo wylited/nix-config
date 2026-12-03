@@ -37,7 +37,7 @@ jobs:
         run: |
           vhosts=$(nix eval --json .#nixosConfigurations.warden.config.services.caddy.virtualHosts --apply builtins.attrNames)
           echo "evaluated vhosts: $vhosts"
-          for expected in immich.ts.wyli.tech sure.ts.wyli.tech dav.ts.wyli.tech cal.ts.wyli.tech anki.ts.wyli.tech; do
+          for expected in immich.ts.wyli.tech sure.ts.wyli.tech dav.ts.wyli.tech cal.ts.wyli.tech anki.ts.wyli.tech vault.ts.wyli.tech; do
             echo "$vhosts" | grep -qE "\"(https://)?$expected\"" || {
               echo "::error::missing expected caddy vhost $expected"
               exit 1

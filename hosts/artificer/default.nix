@@ -107,6 +107,21 @@
 
   system.stateVersion = "26.05";
 
+  # ================= borg target: second copy of warden's vaultwarden =======
+  # The Pi serves exactly ONE repo, scoped to the key in hosts/warden
+  # (/etc/nix/borg-pi_ed25519). `borg serve --restrict-to-repository` means
+  # that key cannot read or write anything else on the Pi, and the 10G quota
+  # bounds SD-card use. Not append-only: warden prunes its own archives
+  # (7d/4w/6m), which needs delete rights; ransomware-grade immutability is
+  # out of scope here.
+  services.borgbackup.repos.vaultwarden = {
+    path = "/var/lib/borgbackup/vaultwarden";
+    authorizedKeys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDSh8vCudp+4BeMOFQxe5mtS/rdWM5IH4HrkuOAs9Ns4 warden-borg-pi"
+    ];
+    quota = "10G";
+  };
+
   # Off-box backup (daily, encrypted, eez157). Pi state is tiny.
   services.homelabBackup = {
     enable = true;

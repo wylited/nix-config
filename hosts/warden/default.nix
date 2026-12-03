@@ -17,6 +17,7 @@
     ../../modules/caldav.nix    # radicale
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
     ../../modules/calino.nix    # cal.ts.wyli.tech UI — calino static build on :8423
+    ../../modules/vaultwarden.nix # vault.ts.wyli.tech — passwords; loopback :8222 + consistent dump
   ];
 
   # caddy terminates the services that run here (custom vhosts live below):
@@ -97,6 +98,32 @@
   # sure — personal finance (modules/sure.nix, vendored compose behind caddy).
   # Secrets: /var/lib/sure/sure.env (root 0600).
   services.sure.enable = true;
+
+  # vaultwarden — passwords (modules/vaultwarden.nix), loopback :8222.
+  # Signups are CLOSED except during a one-time bootstrap window; see the
+  # module header and OPERATIONS.md for the 3-step create-account-then-close
+  # runbook. Admin UI stays disabled (no ADMIN_TOKEN anywhere).
+  # Bootstrap window is OPEN for this first deploy — flip to false and rebuild
+  # immediately after the account exists (OPERATIONS.md § Vaultwarden).
+  services.vaultwarden-bootstrap.enable = true;
+
+  # vault.ts.wyli.tech is pinned to the tailnet + loopback on purpose: the
+  # fleet relies on the tailnet as the trust boundary, but :443 is also open
+  # on the LAN NIC, so a LAN client sending Host: vault.ts.wyli.tech would
+  # otherwise reach it. The vhost is hand-rolled (not a wyli.ingress.routes
+  # entry) because ingress.routes only emits a bare reverse_proxy and this
+  # one needs remote_ip gating plus X-Real-IP for Vaultwarden's ratelimits.
+  services.caddy.virtualHosts."https://vault.ts.wyli.tech" = {
+    useACMEHost = "ts.wyli.tech";
+    extraConfig = ''
+      @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+      respond @not_tailnet 404
+
+      reverse_proxy 127.0.0.1:8222 {
+        header_up X-Real-IP {remote_host}
+      }
+    '';
+  };
 
   # anki — official self-hosted sync server (replaces AnkiWeb for desktop/mobile).
   # State: /var/lib/anki-sync-server (covered by root snapper config).
@@ -387,6 +414,15 @@
   systemd.tmpfiles.rules = [ "d /var/backup/sure 0700 root root -" ];
   services.borgbackup.jobs.eez157.readWritePaths = [ "/var/backup/sure" ];
 
+  # The Pi is reached over its LAN address (192.168.0.204) on purpose:
+  # tailscaled on the Pi serves Tailscale SSH (RunSSH=true), which answers
+  # tailnet :22 itself and never consults authorized_keys — so the repo-scoped
+  # `borg` forced command is unreachable over the tailnet. Pin the LAN host
+  # key so the (ProtectSystem=strict) job never needs to write known_hosts.
+  programs.ssh.knownHosts."pi-lan".hostNames = [ "192.168.0.204" ];
+  programs.ssh.knownHosts."pi-lan".publicKey =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAtv1cxLa41qVgdC02vB9XzQ/zc23qZLdRWlGjdN16Pe";
+
   # ================= off-box backup (daily, encrypted, eez157) ================
   # Immich library + DB dump, sure DB dump, radicale/calino/anki state, home.
   # Rebuildable stuff (thumbs, transcodes, caches, docker images) is excluded.
@@ -399,6 +435,7 @@
       "/srv/immich/profile"
       "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
       "/var/backup/sure" # sure pg_dump, taken in preHook
+      "/var/backup/vaultwarden" # consistent snapshot (03:40), NOT the live SQLite
       "/var/lib/sure/sure.env" # sure encryption keys
       "/var/lib/radicale"
       "/var/lib/private/anki-sync-server"
@@ -419,10 +456,61 @@
       "*/result"
     ];
     preHook = ''
+      # fresh consistent vaultwarden snapshot for this very archive
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
       systemctl start postgresqlBackup-immich.service || true
       ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
         > /var/backup/sure/sure_production.dump.tmp \
         && mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
     '';
+  };
+
+  # ================= vaultwarden -> Pi (second, off-campus copy) =============
+  # Why a second job: eez157 is a campus host; if it is unreachable or its
+  # access changes, the password database would have no off-box copy at all.
+  # The Pi holds the same consistent snapshot under a *separate* repo key and
+  # a *separate* passphrase, so losing one target's credentials does not
+  # expose the other.
+  #
+  # Why the LAN address: tailscaled on the Pi runs Tailscale SSH (RunSSH=true)
+  # and answers tailnet :22 itself, bypassing authorized_keys — the repo-scoped
+  # `borg` forced command only exists for plain sshd, i.e. the LAN NIC. The
+  # host key is pinned in programs.ssh.knownHosts above because the unit runs
+  # ProtectSystem=strict and must not write known_hosts.
+  #
+  # 04:20 Asia/Hong_Kong, after the 03:40 dump and the 04:00 eez157 job, so no
+  # dump can be rewritten while this archives it.
+  #
+  # First run inits the repo (doInit default) — the Pi only needs the repo
+  # service (hosts/artificer) and this key installed there.
+  #
+  # Keys (NOT in git; generated once on this host by the deploy runbook):
+  #   /etc/nix/borg-pi_ed25519    private key, .pub pasted into hosts/artificer
+  #   /etc/nix/borg-pi-passphrase repokey passphrase. KEEP AN OUT-OF-BAND COPY
+  #                               (Mac Keychain + offline sheet): without it the
+  #                               Pi repo cannot be opened if warden dies.
+  services.borgbackup.jobs.vaultwarden-pi = {
+    repo = "ssh://borg@192.168.0.204/var/lib/borgbackup/vaultwarden";
+    paths = [ "/var/backup/vaultwarden" ];
+    encryption = {
+      mode = "repokey-blake2";
+      passCommand = "cat /etc/nix/borg-pi-passphrase";
+    };
+    environment = {
+      BORG_RSH = "ssh -i /etc/nix/borg-pi_ed25519 -o StrictHostKeyChecking=yes";
+    };
+    compression = "auto,zstd";
+    startAt = "*-*-* 04:20:00 Asia/Hong_Kong";
+    persistentTimer = true;
+    # The dump is produced here, in the same run, so this archive never carries
+    # a stale snapshot (systemd coalesces the concurrent preHook start).
+    preHook = ''
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+    '';
+    prune.keep = {
+      daily = 7;
+      weekly = 4;
+      monthly = 6;
+    };
   };
 }
