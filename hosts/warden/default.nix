@@ -9,7 +9,7 @@
     ../../modules/lab-cache.nix # makerspace attic cache (pull + push)
     ../../modules/ingress.nix   # caddy + *.ts.wyli.tech wildcard (deSEC DNS-01)
     ../../modules/immich.nix    # plan 12 §2 — native immich + VAAPI + native ML
-    ../../modules/immich-backup.nix # DRAFT off — encrypted offsite restic planned
+    ../../modules/borg-backup.nix # daily encrypted borg -> eez157 (lab-nixos)
     ../../modules/devlanes.nix  # plan 12 §4 — dev-test lane deps + slice
     ../../modules/ai.nix        # pi agent + aichat
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
@@ -381,4 +381,44 @@
   # home-manager wiring lives in flake.nix (shared home/wyli.nix)
 
   system.stateVersion = "26.05";                   # set at first install, then never touch
+
+  # ================= off-box backup (daily, encrypted, eez157) ================
+  # Immich library + DB dump, sure DB dump, radicale/calino/anki state, home.
+  # Rebuildable stuff (thumbs, transcodes, caches, docker images) is excluded.
+  services.homelabBackup = {
+    enable = true;
+    repo = "warden";
+    paths = [
+      "/srv/immich/library" # originals (~50G); no snapshots cover /srv
+      "/srv/immich/upload"
+      "/srv/immich/profile"
+      "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
+      "/var/backup/sure" # sure pg_dump, taken in preHook
+      "/var/lib/sure/sure.env" # sure encryption keys
+      "/var/lib/radicale"
+      "/var/lib/private/anki-sync-server"
+      "/var/lib/private/AdGuardHome"
+      "/var/lib/tailscale"
+      "/var/lib/nixos"
+      "/var/lib/acme"
+      "/etc/nix" # tokens/passwords/ssh keys; repo is encrypted
+      "/etc/ssh"
+      "/home/wyli"
+    ];
+    exclude = [
+      "/home/wyli/.cache"
+      "/home/wyli/.local/share/pnpm"
+      "/home/wyli/.local/share/containers"
+      "*/node_modules"
+      "*/target"
+      "*/result"
+    ];
+    preHook = ''
+      systemctl start postgresqlBackup-immich.service || true
+      install -d -m 0700 /var/backup/sure
+      ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
+        > /var/backup/sure/sure_production.dump.tmp \
+        && mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
+    '';
+  };
 }

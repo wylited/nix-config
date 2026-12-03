@@ -29,6 +29,7 @@
     ./hardware-configuration.nix
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
+    ../../modules/borg-backup.nix # daily encrypted borg -> eez157 (lab-nixos)
   ];
 
   # ================= resilience (SD card is the only disk) ===================
@@ -105,4 +106,20 @@
   ];
 
   system.stateVersion = "26.05";
+
+  # Off-box backup (daily, encrypted, eez157). Pi state is tiny.
+  services.homelabBackup = {
+    enable = true;
+    repo = "pi";
+    paths = [
+      "/var/lib/tailscale"
+      "/var/lib/nixos"
+      "/var/lib/nsd" # authoritative ts.wyli.tech zone
+      "/var/lib/caddy"
+      "/etc/nix"
+      "/etc/ssh"
+      "/home/wyli"
+    ];
+    exclude = [ "/home/wyli/.cache" "/home/wyli/.local/bin/agy" "*/node_modules" "*/result" ];
+  };
 }
