@@ -39,7 +39,7 @@ in
       };
       environment.BORG_RSH = "ssh -i /etc/nix/borg-eez157_ed25519 -o StrictHostKeyChecking=accept-new";
       compression = "auto,zstd";
-      startAt = "*-*-* 04:15:00"; # once a day, after the 03:15 postgres dump
+      startAt = "*-*-* 04:00:00"; # daily, off-hours (slow home upload), after the 03:15 pg dump
       persistentTimer = true;
       preHook = cfg.preHook;
       prune.keep = {
