@@ -6,7 +6,6 @@
   home.stateVersion = "25.11";
 
   imports = [
-    inputs.zen-browser.homeModules.twilight
     inputs.rex.homeManagerModules.default
   ];
 
@@ -21,43 +20,6 @@
   # taking over ~/.ssh/config for it is more surface than the TERM nicety is
   # worth. `rex terminfo setup` can add it by hand if ssh-from-Rex breaks.
   programs.rex.sshGuard = false;
-
-  programs.zen-browser = {
-    enable = true;
-  };
-
-  fonts.fontconfig.enable = true;
-
-  xdg.configFile."fontconfig/fonts.conf".text = ''
-    <?xml version="1.0"?>
-    <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-    <fontconfig>
-      <include ignore_missing="yes">conf.d</include>
-      <dir>~/.nix-profile/share/fonts</dir>
-      <dir>/Applications/Nix Apps</dir>
-      <dir>/System/Library/Fonts</dir>
-      <dir>/Library/Fonts</dir>
-      <dir>~/Library/Fonts</dir>
-    </fontconfig>
-  '';
-
-  home.sessionVariables.FONTCONFIG_FILE =
-    "${config.xdg.configHome}/fontconfig/fonts.conf";
-
-  programs.vesktop = {
-    enable = true;
-
-    vencord.settings = {
-      autoUpdate = true;
-      autoUpdateNotification = true;
-      notifyAboutUpdates = true;
-
-      plugins = {
-        ClearURLs.enabled = true;
-        FixYoutubeEmbeds.enabled = true;
-      };
-    };
-  };
 
   # Agent CLIs (pi, omp) are npm/bun globals that self-update, so nix must not
   # own them — parity is PATH-level on scout-darwin

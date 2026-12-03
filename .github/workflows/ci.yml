@@ -1,11 +1,4 @@
-# Fleet CI: eval-only on every push/PR. Public repo → runners have no ssh
-# keys, no tailscale, no GPU, no /etc/nix secrets, so we eval what is
-# pure-evaluable:
-#   - artificer-nixos, scout-darwin and warden toplevels (drvPath proof).
-#     warden's pathExists guards in hosts/warden/default.nix no-op under pure
-#     eval, so evaluation is fine; its real config touches live-host paths, so
-#     we never BUILD it here (see README CI).
-#   - nix flake check --no-build
+# Fleet CI: pure eval on every push/PR (no ssh keys, no /etc/nix secrets).
 name: ci
 on:
   push:
@@ -37,15 +30,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@v16
-      # warden's caddy vhosts and ACME block are gated on pathExists of the
-      # DNS-01 token file; without it CI evals a different (smaller) system
-      # than the one deployed. Only the PATH is read at eval time, never the
-      # value — leaving the file empty matches production shape.
-      - name: warden eval needs the DNS-01 token path
-        if: matrix.host == 'warden'
-        run: sudo mkdir -p /etc/nix && sudo touch /etc/nix/acme-desec-env
       - name: eval toplevel drvPath
         run: nix eval --raw .#${{ matrix.attr }}.drvPath
+      - name: verify warden vhosts are evaluated
+        if: matrix.host == 'warden'
+        run: |
+          vhosts=$(nix eval --json .#nixosConfigurations.warden.config.services.caddy.virtualHosts --apply builtins.attrNames)
+          echo "evaluated vhosts: $vhosts"
+          for expected in immich.ts.wyli.tech sure.ts.wyli.tech dav.ts.wyli.tech cal.ts.wyli.tech anki.ts.wyli.tech; do
+            echo "$vhosts" | grep -qE "\"(https://)?$expected\"" || {
+              echo "::error::missing expected caddy vhost $expected"
+              exit 1
+            }
+          done
+          for retired in ds.ts.wyli.tech dash.ts.wyli.tech; do
+            if echo "$vhosts" | grep -q "$retired"; then
+              echo "::error::retired caddy vhost $retired still present"
+              exit 1
+            fi
+          done
 
   flake-check:
     runs-on: ubuntu-latest

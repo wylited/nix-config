@@ -7,8 +7,9 @@
 # is fine for the dumps but WILL be outgrown by /srv/immich the moment a real
 # Google Takeout import lands (tens of GB of originals + thumbnails). Enable
 # only after pointing `repository` at a real target (bigger disk on the pi, or
-# an offsite/object store). Until then the library's only safety net is
-# warden's hourly snapper snapshot of /srv — same box, same disk, not a backup.
+# an encrypted offsite/object store — planned next). Note: /srv is a nested
+# btrfs subvolume outside the root snapper config, so /srv/immich has no
+# snapshots either.
 #
 # Scope = the two things a rebuild cannot regenerate:
 #   /srv/immich                    the library (originals/thumbs/encoded)

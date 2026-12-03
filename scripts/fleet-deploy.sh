@@ -5,13 +5,11 @@
 # builds from its own checkout of origin/main. So a deploy is:
 #   1. Mac preflight: on main, clean, FF-able to origin/main, eval floor passes
 #   2. warden: fetch + `git merge --ff-only origin/main` (never rebase/reset)
-#   3. warden: `nixos-rebuild switch --flake path:<repo>#warden --impure`
+#   3. warden: `nixos-rebuild switch --flake path:<repo>#warden`
 #   4. post-check: /run/current-system == the toplevel warden evaluated itself
 #
-# Expected toplevel is computed ON WARDEN (as root, with --impure): warden's
-# config has pathExists guards on /etc/nix/* secrets that do not exist on the
-# Mac, so the Mac-side eval yields a different store path by design. The Mac
-# eval floor is a buildability gate, not the expected output.
+# Expected toplevel is computed ON WARDEN (as root) and should match the pure
+# Mac eval floor because no runtime secrets enter evaluation.
 #
 # Usage: fleet-deploy.sh <host> [--check|--dry-run]
 #   --check     report drift only (Mac main vs origin, warden HEAD vs origin,
@@ -137,12 +135,12 @@ else
 fi
 
 # Eval floor: stdout to a file, decide on the EXIT CODE (piping through tail has
-# masked eval failures on this fleet before). Always --impure: pathExists guards.
+# masked eval failures on this fleet before).
 step "eval floor: nixosConfigurations.$HOST toplevel.drvPath"
 DRV_FILE="$TMPDIR_DEPLOY/drv"
 EVAL_ERR="$TMPDIR_DEPLOY/eval.err"
 set +e
-nix eval --raw ".#nixosConfigurations.$HOST.config.system.build.toplevel.drvPath" --impure --no-write-lock-file \
+nix eval --raw ".#nixosConfigurations.$HOST.config.system.build.toplevel.drvPath" --no-write-lock-file \
   >"$DRV_FILE" 2>"$EVAL_ERR"
 EVAL_RC=$?
 set -e
@@ -250,13 +248,13 @@ EOF
 [ -n "$CURRENT" ] || die "could not read /run/current-system on warden"
 echo "  current  $CURRENT"
 
-step "warden: evaluating expected toplevel (root, --impure)"
+step "warden: evaluating expected toplevel (root)"
 EXPECTED_FILE="$TMPDIR_DEPLOY/expected"
 EXP_ERR="$TMPDIR_DEPLOY/expected.err"
 set +e
 remote >"$EXPECTED_FILE" 2>"$EXP_ERR" <<EOF
 set -e
-sudo -n nix eval --raw "$FLAKE_BASE#$EVAL_ATTR" --impure --no-write-lock-file
+sudo -n nix eval --raw "$FLAKE_BASE#$EVAL_ATTR" --no-write-lock-file
 EOF
 EXP_RC=$?
 set -e
@@ -299,7 +297,7 @@ fi
 
 if [ "$MODE" = dry-run ]; then
   step "dry-run: skipping activation"
-  echo "  would run: ssh warden 'sudo -n nixos-rebuild switch --flake $FLAKE_REF --impure'"
+  echo "  would run: ssh warden 'sudo -n nixos-rebuild switch --flake $FLAKE_REF'"
   exit 0
 fi
 
@@ -310,7 +308,7 @@ step "warden: nixos-rebuild switch"
 set +e
 remote <<EOF
 set -e
-sudo -n nixos-rebuild switch --flake "$FLAKE_REF" --impure --no-write-lock-file
+sudo -n nixos-rebuild switch --flake "$FLAKE_REF" --no-write-lock-file
 EOF
 SWITCH_RC=$?
 set -e

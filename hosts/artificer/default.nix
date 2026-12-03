@@ -28,23 +28,8 @@
     "${inputs.nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64.nix"
     ./hardware-configuration.nix
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
-    ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps (2026-10-26 audit)
-    ../../modules/pi-backup.nix # DRAFT off — nightly restic to warden; enable after key bring-up
+    ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
   ];
-
-  # ============ backup target for warden (immich library + pg dump) =========
-  # warden's nightly restic lands here via sftp over the tailnet — see
-  # modules/immich-backup.nix (DRAFT, enable still off there; this dir + rule
-  # are harmless to deploy ahead of it). NOTE: the 58 GB card WILL be outgrown
-  # once the Takeout import lands — treat this as a stopgap target only.
-  systemd.tmpfiles.rules = [
-    "d /srv/backups/immich 0700 wyli wyli -"
-  ];
-  # TODO (with step 3 of immich-backup.nix's bring-up list): append warden's
-  # key to users.users.wyli.openssh.authorizedKeys.keys, restricted to sftp:
-  #   "restrict ssh-ed25519 <contents of warden's /etc/nix/immich-backup_ed25519.pub> immich-backup@warden"
-  # (`restrict` still allows the sftp subsystem; it only disables the exec
-  # half of that module's size guard, which degrades to a logged NOTE.)
 
   # ================= resilience (SD card is the only disk) ===================
   # Journal cap: 64 MiB today, but nothing stopped growth and the SD card is
@@ -81,13 +66,21 @@
     enable = true;
     openFirewall = true;
     useRoutingFeatures = "client";
-    # first boot: ssh in, `sudo tailscale up`, done.
   };
 
   services.openssh = {
     enable = true;
     # baseline (PasswordAuthentication/KbdInteractiveAuthentication false,
     # PermitRootLogin prohibit-password) lives in modules/hardening.nix
+  };
+
+  # mDNS so `ssh wyli@artificer-nixos.local` resolves on the LAN; the bare
+  # `artificer-nixos` name is MagicDNS over the tailnet. Address publishing is
+  # avahi's default, so no [publish] overrides are needed.
+  services.avahi = {
+    enable = true;
+    openFirewall = true;
+    nssmdns4 = true;
   };
 
   # key baked in — this is the ONLY way in on first boot (no display, no password)

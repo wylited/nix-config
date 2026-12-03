@@ -1,8 +1,5 @@
-# warden-nixos — the 5800H/16GB/1TB homeserver (renamed from warden-arch
-# 2026-11-16; it runs NixOS). Deployed (fresh NixOS install
-# 2026-10-08, plan 11); runs immich + radicale/calino + caddy ingress + the
-# dev docker daemon (used over SSH from the Mac). Matrix and speaches were
-# torn down 2026-11-08 (user decisions — data deleted, no archive). Hardware-configuration regenerated at install.
+# warden-nixos — the 5800H/16GB/1TB homeserver.
+# Runs immich + radicale/calino + sure + anki + caddy ingress + dev dockerd.
 { config, lib, pkgs, inputs, ... }:
 
 {
@@ -11,32 +8,23 @@
     inputs.nixos-hardware.nixosModules.common-cpu-amd
     ../../modules/lab-cache.nix # makerspace attic cache (pull + push)
     ../../modules/ingress.nix   # caddy + *.ts.wyli.tech wildcard (deSEC DNS-01)
-    ../../modules/immich.nix    # plan 12 §2 — native immich, fresh library
-    ../../modules/immich-backup.nix # DRAFT off — library+pgdump restic to the pi; card too small, see header
+    ../../modules/immich.nix    # plan 12 §2 — native immich + VAAPI + native ML
+    ../../modules/immich-backup.nix # DRAFT off — encrypted offsite restic planned
     ../../modules/devlanes.nix  # plan 12 §4 — dev-test lane deps + slice
-    ../../modules/ai.nix       # pi agent + aichat (MCP-first, empty profiles) — 2026-10-26
+    ../../modules/ai.nix        # pi agent + aichat
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
-    ../../modules/sure.nix      # sure.ts.wyli.tech — personal finance (vendored compose behind caddy, 2026-11-15)
-    ../../modules/caldav.nix    # radicale (moved here 2026-10-27; pi = flaky cold-standby)
-    ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps (2026-10-26 audit)
-    ../../modules/calino.nix    # cal.ts.wyli.tech UI — calino static build on :8423 (2026-11-24)
-    inputs.dsh.nixosModules.dsh     # ds.ts.wyli.tech — dsh web harness (:3080/:3081 blue-green, git-checkout service, 2026-11-09)
-    ../../modules/dashboard.nix     # dash.ts.wyli.tech — static one-pager + /caldav proxy, 2026-11-18
+    ../../modules/sure.nix      # sure.ts.wyli.tech — personal finance (vendored compose behind caddy)
+    ../../modules/caldav.nix    # radicale
+    ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
+    ../../modules/calino.nix    # cal.ts.wyli.tech UI — calino static build on :8423
   ];
 
-  # caddy terminates the services that run here (dav gets a hand-rolled vhost
-  # below — it needs CORS for the calino UI):
+  # caddy terminates the services that run here (custom vhosts live below):
   wyli.ingress.routes = {
     "immich.ts.wyli.tech" = 2283;
     "cal.ts.wyli.tech"    = 8423;  # calino static UI (services.calino, miniserve)
-    "ds.ts.wyli.tech"     = [ 3080 3081 ];  # dsh web UI (services.dsh), blue-green slots a/b — caddy health-checks both
   };
-  # dav.ts.wyli.tech: radicale is LOCAL (pi = cold-standby, 2026-10-27). CORS
-  # keeps the calino UI working cross-origin; CalDAV needs the headers and the
-  # methods listed (PROPPATCH is Calino's settings-calendar dead property).
-  # Guard split (see modules/ingress.nix): serve on the existing cert even
-  # without the desec renewal token.
-  services.caddy.virtualHosts = lib.mkIf (builtins.pathExists "/etc/nix/acme-desec-env" || builtins.pathExists "/var/lib/acme/ts.wyli.tech/fullchain.pem") {
+  services.caddy.virtualHosts = {
     "https://dav.ts.wyli.tech" = {
       useACMEHost = "ts.wyli.tech";
       extraConfig = ''
@@ -107,31 +95,12 @@
   services.calino.enable = true;
 
   # sure — personal finance (modules/sure.nix, vendored compose behind caddy).
-  # Secrets: /var/lib/sure/sure.env (root 0600) — created once by hand, the
-  # unit refuses to start without it. AI provider + MCP creds live there.
+  # Secrets: /var/lib/sure/sure.env (root 0600).
   services.sure.enable = true;
 
-  # dsh — web AI harness (github:wylited/deepseek-harness, branch wyli).
-  # Binds 127.0.0.1:3080; caddy fronts it as ds.ts.wyli.tech (tailnet only).
-  # Provisions itself from a git checkout of the fork on first boot (clone +
-  # node 24.9.0 + pnpm install + branded client build — expect a LONG first
-  # start), auto-updates daily via dsh-update.timer (fast-forward only).
-  # Provider keys go in /etc/nix/dsh-env (0600, optional — service runs
-  # degraded without it).
-  services.dsh.enable = true;
-
-  # dash.ts.wyli.tech — clock, next two weeks of calendar, service links.
-  wyli.dashboard.enable = true;
-  services.dsh.trustedHosts = [ "ds.ts.wyli.tech" ];
-
-  # anki — official self-hosted sync server (replaces AnkiWeb for the desktop,
-  # AnkiMobile and AnkiDroid clients). State: /var/lib/anki-sync-server
-  # (DynamicUser + StateDirectory, so the root snapper config covers it).
-  # passwordFile is a STRING on purpose: a path literal would be copied into
-  # the world-readable store. Create /etc/nix/anki-passwd (root 0600) first —
-  # the unit's LoadCredential fails without it. One user only; add more entries
-  # (SYNC_USER1..N) if needed. Not exposed publicly: *.ts.wyli.tech resolves to
-  # warden's tailnet IP, so clients must be on the tailnet.
+  # anki — official self-hosted sync server (replaces AnkiWeb for desktop/mobile).
+  # State: /var/lib/anki-sync-server (covered by root snapper config).
+  # passwordFile is a STRING on purpose so it never enters the nix store.
   services.anki-sync-server = {
     enable = true;
     address = "127.0.0.1";
@@ -141,92 +110,9 @@
     ];
   };
 
-  # dsh-update setpriv-drops to the dsh uid inside a root wrapper, but the
-  # module's StateDirectory=dsh with no User= makes systemd re-own
-  # /var/lib/dsh to root on every update run — locking the dsh user out of
-  # its own state (observed 2026-11-09: inner died on ".lock: Permission
-  # denied"). the dsh slots (dsh@a, boot slot) already own creation/ownership
-  # of the dir; clear the setting here (empty value renders as a reset).
-  #
-  # The module's provision script prefixes DSH_CLIENT_* onto `pnpm install`
-  # only — `pnpm run build` runs bare and falls back to git-derived branding
-  # (`0.2.2-rc.1-<shorthash>-dirty`; observed 2026-11-09). Exporting the same
-  # values at the unit level reaches the build in both entry paths (slot
-  # ExecStartPre and dsh-update) without touching the fork: repositoryCommit
-  # Hash honours the `wyli` sentinel and DSH_CLIENT_GIT_DIRTY=false suppresses
-  # the dirty suffix. Runtime effect is benign: the host reads
-  # DSH_CLIENT_COMMIT_HASH only for release metadata.
-  systemd.services.dsh-update.serviceConfig = {
-    StateDirectory = lib.mkForce "";
-    Environment = [
-      "DSH_CLIENT_VERSION=0.2.2-rc.1"
-      "DSH_CLIENT_COMMIT_HASH=wyli"
-      "DSH_CLIENT_GIT_DIRTY=false"
-    ];
-    # A rebuild runs pnpm install + a full client build on the immich box.
-    # Keep it below interactive work; the update is not latency-sensitive.
-    Nice = 15;
-    IOSchedulingClass = "idle";
-    CPUQuota = "800%";
-    # Successful runs are silent; a failure MUST leave a trace even when the
-    # Discord notifier also dies (2026-11-18: DNS blip killed both the fetch
-    # and the webhook, and the unit still claimed "notified").
-    ExecStopPost = "${pkgs.bash}/bin/bash -c 'if [ \"$EXIT_STATUS\" != 0 ]; then echo \"dsh-update failed rc=$EXIT_STATUS\" >&2; fi'";
-  };
-  systemd.services."dsh@a".serviceConfig.Environment = [
-    "DSH_CLIENT_VERSION=0.2.2-rc.1"
-    "DSH_CLIENT_COMMIT_HASH=wyli"
-    "DSH_CLIENT_GIT_DIRTY=false"
-  ];
-  systemd.services."dsh@b".serviceConfig.Environment = [
-    "DSH_CLIENT_VERSION=0.2.2-rc.1"
-    "DSH_CLIENT_COMMIT_HASH=wyli"
-    "DSH_CLIENT_GIT_DIRTY=false"
-  ];
-  # 2026-11-18 audit: no cgroup limits anywhere; one slot peaked at 5.4 GB RSS
-  # + 417 MB swap on a 16 GB box that also runs immich. MemoryMax leaves room
-  # for a node build; MemoryHigh makes the kernel reclaim before OOM.
-  systemd.services."dsh@a".serviceConfig = {
-    MemoryHigh = "6G";
-    MemoryMax = "8G";
-    CPUQuota = "1200%";
-    IOWeight = 100;
-  };
-  systemd.services."dsh@b".serviceConfig = {
-    MemoryHigh = "6G";
-    MemoryMax = "8G";
-    CPUQuota = "1200%";
-    IOWeight = 100;
-  };
-
-  # The update is a oneshot with no retry; a transient DNS failure at
-  # 2026-11-18 00:00 left the checkout stale for a day. Retry hourly
-  # (fast-forward only; a no-op run costs one git fetch).
-  systemd.timers.dsh-update.timerConfig.OnCalendar = lib.mkForce "*-*-* *:17:00";
-
-  # latest immich from the rolling input (fleet nixpkgs pin ships 3.0.3;
-  # fresh instance = zero migration risk) — 2026-10-26
+  # latest immich from the rolling input (3.4.1+)
   services.immich.package =
     inputs.nixpkgs-immich.legacyPackages.x86_64-linux.immich;
-
-  # ================= backup target for artificer (the pi) ====================
-  # The pi's nightly restic lands here via sftp over the tailnet — see
-  # modules/pi-backup.nix (DRAFT, enable still off there; this dir + rule are
-  # harmless to deploy ahead of it). tmpfiles owns the directory.
-  #
-  # WARNING: /srv is a nested btrfs subvolume, so the root snapper config does
-  # NOT cover this backup dir — it shares the disk with everything it backs up.
-  # A botched prune on the pi is not recoverable here.
-  systemd.tmpfiles.rules = [
-    "d /srv/backups/artificer 0700 wyli wyli -"
-    # dsh's provisioned keys live in the state dir, but OpenSSH looks in
-    # ~/.ssh. Keep plain ssh/git working without -i flags.
-    "L+ /var/lib/dsh/home/.ssh - - - - /var/lib/dsh/.ssh"
-  ];
-  # TODO (with step 3 of pi-backup.nix's bring-up list): append the pi's key
-  # to users.users.wyli.openssh.authorizedKeys.keys, restricted to sftp:
-  #   "restrict ssh-ed25519 <contents of the pi's /etc/nix/pi-backup_ed25519.pub> pi-backup@artificer"
-  # (uid 1000 above already keeps ownership stable across restores.)
 
   # ================= boot / basics =================
   boot.loader.systemd-boot.enable = true;          # same layout the Arch install used (kept across the NixOS reinstall)
@@ -238,8 +124,7 @@
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];          # tailnet traffic unfiltered
-    allowedTCPPorts = [ 22 22000 ];                # ssh + syncthing; immich :2283 via tailscale
-    allowedUDPPorts = [ 22000 21027 ];             # syncthing quic + local discovery
+    allowedTCPPorts = [ 22 ];                      # ssh (caddy :443 & immich :2283 open in their modules)
     # immich-server opens a second HTTP listener on 0.0.0.0:<ephemeral>
     # (404s everything, appears in no config). It moved 38413 -> 34289 in
     # immich 3.4.1, so list both and re-check after every upgrade. ts-input
@@ -333,13 +218,26 @@
   # so sudo must not ask (ssh stays key-only).
   security.sudo.wheelNeedsPassword = false;
 
-  # ================= docker: immich only (vvvm decommissioned) =================
-  virtualisation.docker.enable = true;
+  # ================= docker (sure + dev dockerd) =================
+  virtualisation.docker = {
+    enable = true;
+    liveRestore = true;
+    autoPrune = {
+      enable = true;
+      dates = "weekly";
+      flags = [ "--filter" "until=336h" ];
+    };
+    daemon.settings = {
+      log-driver = "json-file";
+      log-opts = {
+        max-size = "10m";
+        max-file = "3";
+      };
+    };
+  };
   environment.systemPackages = with pkgs; [
     inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex  # on ssh PATH, not just ~/.nix-profile
-    # dsh SWE toolchain (the unit PATH ends in /run/current-system/sw/bin)
     bun
-    biome
     pnpm
     docker-compose
     fish
@@ -354,34 +252,16 @@
   # no TLS setup, SSH keys are the auth. On the Mac:
   #   docker context create warden --docker "host=ssh://wyli@warden"
   #   docker --context warden ps
-  # (wyli is in the docker group; `wyli@warden` is the flake's own deploy
-  # checkout, so treat warden's docker as semi-production — it shares the box
-  # with immich.) immich-ML runs under PODMAN, not this daemon — see
-  # modules/immich.nix.
+  # (wyli is in the docker group; treat warden's docker as semi-production —
+  # it shares the box with immich and sure.)
 
   # arm64 on demand: builds artificer-nixos's sd-image locally + arm64 docker
   # images via qemu (plan 12 §9). Emulated = slow, fine for images/closures.
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
   # ================= services =================
-  services.syncthing = {
-    enable = true;
-    user = "wyli";
-    dataDir = "/home/wyli";
-    configDir = "/home/wyli/.config/syncthing";    # existing config survives (shared /home)
-  };
-
-
-  services.redis.servers."" = {
-    enable = true;
-    port = 6379;
-    bind = "127.0.0.1";            # matches Arch (loopback only)
-  };
-
-  # Shared PG cluster (immich + synapse + dev lanes, 15 GiB host). Mirrors
-  # immich's own postgres tuning (base-images postgresql.ssd.conf) at this
-  # scale — live values before: shared_buffers 320 MB / work_mem 4 MB, which
-  # throttles the Takeout-import job storm (thumbs + ML queue + WAL churn).
+  # Shared PG cluster (immich + dev lanes, 15 GiB host). Mirrors immich's own
+  # postgres tuning (base-images postgresql.ssd.conf) at this scale.
   services.postgresql.settings = {
     shared_buffers = "1GB";
     effective_cache_size = "6GB";    # planner hint only, no allocation
@@ -405,10 +285,11 @@
   # not in nixpkgs since Chaotic-Nyx archived (2025-12); the eez156 builder
   # makes its LTO cost a non-issue if benchmarks ever justify it.
   boot.kernelPackages = pkgs.linuxPackages_zen; # sched_ext-capable zen kernel
-  services.scx = {
-    enable = true;                 # userspace sched_ext scheduler daemon
-    scheduler = "scx_bpfland";    # interactive default; scx_lavd for gaming
+  services.scx-loader = {
+    enable = true;                        # userspace sched_ext scheduler daemon
+    config.default_sched = "scx_bpfland"; # interactive default; scx_lavd for gaming
   };
+  boot.blacklistedKernelModules = [ "nouveau" ]; # dead RTX 3050 (PCIe 01:00.0) fails probe with -110
   boot.kernelParams = [ "zswap.enabled=0" ]; # zram + zswap would double-compress
   boot.initrd.kernelModules = [ "amdgpu" ];  # early KMS for the Cezanne iGPU
   # Arch firmware parity (amd-ucode + linux-firmware):
@@ -416,29 +297,28 @@
   hardware.enableRedistributableFirmware = true;
 
   services.snapper = {
-    snapshotInterval = "hourly";
+    snapshotInterval = "daily";
     cleanupInterval = "1d";
     configs = {
       root = {
         SUBVOLUME = "/";
-        # timeline was silently dead until 2026-10-28: NixOS writes ONLY the
-        # attrs below into /etc/snapper/configs/*, and without TIMELINE_CREATE
-        # the hourly timer no-ops. .snapshots subvolumes are also required —
-        # created by hand on-box (btrfs subvolume create /{,home/}.snapshots);
-        # snapper never creates them itself.
         TIMELINE_CREATE = true;
-        TIMELINE_LIMIT_HOURLY = "24";
+        TIMELINE_CLEANUP = true;
+        TIMELINE_LIMIT_HOURLY = "0";
         TIMELINE_LIMIT_DAILY = "7";
         TIMELINE_LIMIT_WEEKLY = "4";
         TIMELINE_LIMIT_MONTHLY = "3";
+        TIMELINE_LIMIT_YEARLY = "0";
       };
       home = {
         SUBVOLUME = "/home";
         TIMELINE_CREATE = true;
-        TIMELINE_LIMIT_HOURLY = "24";
+        TIMELINE_CLEANUP = true;
+        TIMELINE_LIMIT_HOURLY = "0";
         TIMELINE_LIMIT_DAILY = "7";
         TIMELINE_LIMIT_WEEKLY = "4";
         TIMELINE_LIMIT_MONTHLY = "3";
+        TIMELINE_LIMIT_YEARLY = "0";
       };
     };
   };
@@ -493,17 +373,6 @@
       # belongs to a local interactive agent on the Mac over `ssh warden`.
     ];
   };
-  # dsh runs SWE work on warden. 2026-11-18 audit: it had the docker group
-  # (root-equivalent) AND nix trusted-users AND the wyli SSH key — three
-  # independent root paths behind an unauthenticated web UI. All three are
-  # gone; dsh keeps its workspace, its toolchain, and systemd-managed updates.
-  users.users.dsh.extraGroups = [ ];
-  # The module leaves the system user's passwd home at /var/empty while the
-  # service sets HOME=/var/lib/dsh/home. OpenSSH reads ~/.ssh from the passwd
-  # home, so git/ssh could not see the provisioned key/config. Point it at the
-  # state dir the unit already uses.
-  users.users.dsh.home = "/var/lib/dsh/home";
-
   users.users.root.openssh.authorizedKeys.keys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuAd/BlQgZGZZ+6iAr0wsolROisfVsuvp+4h3KaARLJ wylited"
   ];

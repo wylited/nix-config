@@ -1,63 +1,36 @@
-# modules/immich.nix — plan 12 §2: native services.immich, FRESH library.
-#
-# Decisions baked in (user, 2026-10-11):
-#   • no restore of the old compose stack — library starts empty and gets
-#     filled by Google Takeout via immich-go (scripts/gphotos-import.sh)
-#   • native systemd services for server + PostgreSQL + Redis (module-managed)
-#   • transcode on the Cezanne iGPU (VAAPI); ML on the dGPU via the official
-#     CUDA container (remote-ML URL), NOT the native ML service — the native
-#     CUDA path needs an onnxruntime overlay fight; remote-ML is the module's
-#     supported escape hatch and reuses warden's docker (plan 12 §9)
+# modules/immich.nix — plan 12 §2: native services.immich + VAAPI + native ML.
 { config, lib, pkgs, ... }:
 {
+  # Expose Mesa VAAPI drivers at /run/opengl-driver/lib/dri (radeonsi_drv_video.so
+  # for the Cezanne iGPU). Without this, ffmpeg fails libva init and falls back
+  # to software transcoding.
+  hardware.graphics.enable = true;
+
   services.immich = {
     enable = true;
-    host = "0.0.0.0";    # tailnet-only exposure via firewall — warden runs no
-                         # caddy (no CF token), so bind wide + gate with nft
-                         # (2026-10-26); loopback bind made it unreachable
+    host = "0.0.0.0";    # reachable on tailnet and LAN (port 2283 opened below)
     port = 2283;
     mediaLocation = "/srv/immich";
     accelerationDevices = [ "/dev/dri" ];  # iGPU VAAPI for video transcode
-    machine-learning.enable = false;       # remote ML container below
+    machine-learning = {
+      enable = true;
+      environment.MACHINE_LEARNING_WORKER_TIMEOUT = lib.mkForce "900";
+    };
   };
 
-  services.immich.environment.MACHINE_LEARNING_URL = "http://127.0.0.1:3003";
-  # VAAPI access (verified missing live 2026-10-26): ffmpeg runs as `immich`,
-  # but /dev/dri/renderD128 is root:render 0660 and `id immich` showed no
-  # render membership — hw transcode would fail EACCES and silently fall back
-  # to software. radeonsi_drv_video.so IS present in /run/opengl-driver, so
-  # group membership is the only missing piece on the Cezanne iGPU.
+  # VAAPI access: /dev/dri/renderD128 is root:render 0660.
   users.users.immich.extraGroups = [ "render" ];
 
-  virtualisation.oci-containers.containers.immich-ml = {
-    image = "ghcr.io/immich-app/immich-machine-learning:release";  # CPU — dGPU dead 2026-10-26
-    autoStart = true;
-    ports = [ "127.0.0.1:3003:3003" ];
-    environment = {
-      NVIDIA_VISIBLE_DEVICES = "all";
-      NVIDIA_DRIVER_CAPABILITIES = "compute,utility";
-      # First CUDA inference builds a TensorRT-RTX engine, which can exceed
-      # the 300 s unresponsive-worker kill (immich defaults it to 900 s on
-      # ROCm for exactly this). Seen live 2026-10-26: TRT-RTX EP crash (CUDA
-      # 719) during engine build → workers restarted → CUDA init failed
-      # ("no CUDA-capable device") → silent CPU fallback. A container restart
-      # recovers CUDA (NixOS oci-container units re-run podman, i.e. recreate).
-      MACHINE_LEARNING_WORKER_TIMEOUT = "900";
-    };
-    volumes = [ "/var/lib/immich-ml:/cache" ];
-    extraOptions = [
-      "--memory=2g"       # CPU image — PLAN §11 cap (set ABOVE working set)
-    ];
+  systemd.services.immich-machine-learning.serviceConfig = {
+    MemoryHigh = "1536M";
+    MemoryMax = "2G";
   };
 
   systemd.tmpfiles.rules = [
     "d /srv/immich 0750 immich immich -"
-    "d /var/lib/immich-ml 0700 root root -"
   ];
 
-  # Nightly DB dump alongside the restic of /srv/immich (PLAN §0 backups).
-  # compression: modules/matrix/backup.nix used to set zstd fleet-wide; it is
-  # gone (matrix torn down 2026-11-08), so immich owns it now.
+  # Nightly DB dump (PLAN §0 backups).
   services.postgresqlBackup = {
     enable = true;
     startAt = lib.mkDefault "*-*-* 03:15:00";
@@ -65,34 +38,6 @@
     compression = "zstd";
   };
 
-  # :2283 is reachable on the tailnet and on the LAN (fast same-network
-  # uploads, bypassing the tunnel). Opened globally because the LAN NIC name
-  # (enp4s0f3u1) never matched the old `end0`-scoped rules.
+  # :2283 is reachable on the tailnet and on the LAN (fast same-network uploads).
   networking.firewall.allowedTCPPorts = [ 2283 ];
-
-  # ── Storage findings (verified live 2026-10-26) ──────────────────────────
-  # • /srv is a nested btrfs subvol (`srv` under @) → NOT covered by the root
-  #   snapper config; the media library doesn't multiply snapshots. compress
-  #   zstd is fs-wide; immich's originals/thumbs compress fine, transcodes
-  #   (already-compressed h264) are auto-skipped by btrfs's heuristics.
-  # • /var/lib/immich-ml (906 MB today) is a pure model cache: regenerateable
-  #   by deletion+re-download. Do NOT add it to restic when the /srv/immich
-  #   backup lands (PLAN §0 → eez156). NOTE: only restic-backups-matrix
-  #   exists today — media restic is still an open item.
-  # • External library unused by design: the Takeout import goes through
-  #   immich-go's upload API (copies into mediaLocation). Storage template is
-  #   already enabled in the DB (system-config row stores it).
-
-  # ── Post-deploy admin-UI settings (DB-stored; nix can't own them without
-  #    IMMICH_CONFIG_FILE, which would freeze the UI — not worth it):
-  # 1. Video transcoding → acceleration: VAAPI, device /dev/dri/renderD128.
-  #    Needs the render-group fix above; jellyfin-ffmpeg (VA-API capable) is
-  #    already in the package closure. Verify: trigger a transcode, then
-  #    `journalctl -u immich-server | grep -iE 'vaapi|falling back'` shows no
-  #    software fallback.
-  # 2. Jobs (5800H = 16 threads): thumbnails 3 → 5 (docs:
-  #    keep ≤ core count); keep smartSearch 2 / faceDetection 2 (facial-
-  #    recognition clustering is sequential regardless); videoConversion
-  #    stays 1 until VAAPI is verified, 2 after.
-  #    Defaults today are all stock (system-config row is sparse).
 }

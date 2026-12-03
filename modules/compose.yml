@@ -238,7 +238,7 @@ services:
       - sure_net
 
   redis:
-    image: redis:latest
+    image: redis:8
     restart: unless-stopped
     volumes:
       - ${SURE_STATE_DIR}/redis:/data

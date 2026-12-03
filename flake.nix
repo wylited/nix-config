@@ -27,11 +27,6 @@
     # hardware-specific NixOS modules (warden: Cezanne laptop — plan 03 input list)
     nixos-hardware.url = "github:NixOS/nixos-hardware";
 
-    # dsh — web AI harness (ds.ts.wyli.tech on warden). Ref-pinned to the
-    # fork's wyli branch so a future default-branch change can never silently
-    # point warden at upstream master. Public repo, evaluable without creds.
-    dsh.url = "github:wylited/deepseek-harness/wyli";
-
     # rex — proprietary remote-work server (warden) + CLI (Mac). `stable` has
     # no release yet (404; the installer falls back to preview). Pinned to an
     # exact preview build, not the rolling channel URL, so upgrading is an
@@ -56,7 +51,7 @@
             useGlobalPkgs = true;
             useUserPackages = true;
             extraSpecialArgs = { inherit self inputs; };
-            users.wyli = { imports = [ ./home/wyli.nix ]; };
+            users.wyli = { imports = [ ./home/wyli.nix ./home/desktop.nix ]; };
           };
         }
       ];
@@ -90,7 +85,7 @@
             useGlobalPkgs = true;
             useUserPackages = true;
             extraSpecialArgs = { inherit self inputs; };
-            users.wyli = { imports = [ ./home/wyli.nix ]; };
+            users.wyli = { imports = [ ./home/wyli.nix ./home/desktop.nix ]; };
           };
         }
       ];

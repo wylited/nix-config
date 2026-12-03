@@ -48,8 +48,8 @@ in
     enable = lib.mkEnableOption "Sure personal finance (docker compose behind caddy)";
     imageTag = lib.mkOption {
       type = lib.types.str;
-      default = "stable";
-      description = "ghcr.io/we-promise/sure tag. Pin (e.g. \"0.7.6\") for reproducible upgrades.";
+      default = "0.7.6-hotfix.1";
+      description = "ghcr.io/we-promise/sure tag. Pinned for reproducible upgrades.";
     };
     port = lib.mkOption {
       type = lib.types.port;
@@ -100,7 +100,7 @@ in
         RemainAfterExit = true;
         WorkingDirectory = cfg.stateDir;
         TimeoutStartSec = "15min";   # first boot: image pull + migrations
-        ExecStart = "${compose} --profile backup up -d --wait --pull always";
+        ExecStart = "${compose} --profile backup up -d --wait --pull missing";
         ExecStop = "${compose} down";
       };
     };

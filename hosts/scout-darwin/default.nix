@@ -8,24 +8,9 @@ let
   }).androidsdk;
 in
 {
-  imports = [ ../../modules/mihomo.nix ../../modules/dash-proxy.nix ];
-
   nixpkgs.hostPlatform = "aarch64-darwin";
   nixpkgs.config.allowUnfree = true;
   nixpkgs.config.android_sdk.accept_license = true;
-
-  # The pre-repo nix-darwin generation left /etc/resolver/ts.net as a store
-  # symlink; tailscaled refuses to manage DNS over it ("openat ts.net: path
-  # escapes from parent"). Tailscale wants a regular file there, so drop only
-  # a symlink and let the daemon re-create it.
-  # postActivation, not a custom name: nix-darwin only runs its known hooks,
-  # and this has to run after `etc` re-creates the symlink.
-  system.activationScripts.postActivation.text = pkgs.lib.mkAfter ''
-    if [ -L /etc/resolver/ts.net ]; then
-      rm -f /etc/resolver/ts.net
-      launchctl kickstart -k system/com.tailscale.tailscaled || true
-    fi
-  '';
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
@@ -42,6 +27,7 @@ in
     inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex  # CLI; GUI app installed manually
     android-tools
     jdk21
+    openvpn
     curl-impersonate
     cloudflared
     gost
@@ -61,6 +47,7 @@ in
     delta
     fd
     fish
+    anki
     gh
     git
     go
@@ -80,7 +67,6 @@ in
     wget
     yarn
     zig
-    syncthing
     firefox
     google-chrome
     openscad
@@ -95,7 +81,6 @@ in
     sshpass
     ffmpeg_7
     tinymist
-    colima
     kitty
     postgresql
     jadx
@@ -134,6 +119,26 @@ in
   programs.fish.enable = true;
   services.emacs.enable = true;
 
+  # Tailscale runs from the standalone macOS GUI app (Tailscale.app), installed
+  # by hand, not from this flake. Two tailscaled daemons cannot coexist: each is
+  # a separate node with its own utun route and MagicDNS resolver. The app's
+  # daemon owns launchd/state, and its CLI is
+  # /Applications/Tailscale.app/Contents/MacOS/Tailscale -- so drop the nix
+  # service (and the pkgs.tailscale CLI it puts in PATH, which targets the
+  # wrong socket).
+  services.tailscale.enable = false;
+
+  # The (GUI app's) tailscaled owns /etc/resolver/ts.net: it rewrites the file
+  # whenever DNS
+  # config changes (now the 3-line "# Added by tailscaled" form with the IPv6
+  # nameserver). nix-darwin's version is a read-only store symlink, which makes
+  # tailscaled fail with "openat ts.net: path escapes from parent", and its
+  # knownSha256Hashes whitelist only lists the old 1-line body -- so activation
+  # aborts with "Unexpected files in /etc" after any tailscale update. Stop
+  # managing the path and let the daemon write a real file; MagicDNS keeps
+  # working because that file is exactly what tailscaled produces.
+  environment.etc."resolver/ts.net".enable = false;
+
   users.knownUsers = [ "wyli" ];
   users.users.wyli = {
     uid = 501;
@@ -166,15 +171,6 @@ in
       NSApplicationUpdateCycleEnabled = false;
       NSEventConcurrentProcessingEnabled = false;
     };
-  };
-
-  home-manager = {
-    useGlobalPkgs = true;
-    useUserPackages = true;
-
-    extraSpecialArgs = { inherit self inputs; };
-
-    users.wyli = { imports = [ ../../home/wyli.nix ]; };
   };
 
   system.configurationRevision = self.rev or self.dirtyRev or null;
