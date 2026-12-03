@@ -105,7 +105,7 @@
   # runbook. Admin UI stays disabled (no ADMIN_TOKEN anywhere).
   # Bootstrap window is OPEN for this first deploy — flip to false and rebuild
   # immediately after the account exists (OPERATIONS.md § Vaultwarden).
-  services.vaultwarden-bootstrap.enable = true;
+  services.vaultwarden-bootstrap.enable = false;
 
   # vault.ts.wyli.tech is pinned to the tailnet + loopback on purpose: the
   # fleet relies on the tailnet as the trust boundary, but :443 is also open
