@@ -51,6 +51,9 @@ in
           ROCKET_PORT = 8222;
           ROCKET_LOG = "critical";
           WEB_VAULT_ENABLED = true;
+          # live sync between open clients (web vault + apps). Off by default
+          # in 1.37; caddy upgrades ws natively, so no extra vhost directive.
+          ENABLE_WEBSOCKET = true;
           # signups: open only during the bootstrap window; off otherwise —
           # this is the app-level control, independent of the Caddy guard.
           SIGNUPS_ALLOWED = cfg.enable;
