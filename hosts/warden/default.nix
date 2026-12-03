@@ -382,6 +382,11 @@
 
   system.stateVersion = "26.05";                   # set at first install, then never touch
 
+  # borg unit is sandboxed (ProtectSystem=strict): pre-create the sure dump dir
+  # and allow the job to write it.
+  systemd.tmpfiles.rules = [ "d /var/backup/sure 0700 root root -" ];
+  services.borgbackup.jobs.eez157.readWritePaths = [ "/var/backup/sure" ];
+
   # ================= off-box backup (daily, encrypted, eez157) ================
   # Immich library + DB dump, sure DB dump, radicale/calino/anki state, home.
   # Rebuildable stuff (thumbs, transcodes, caches, docker images) is excluded.
@@ -415,7 +420,6 @@
     ];
     preHook = ''
       systemctl start postgresqlBackup-immich.service || true
-      install -d -m 0700 /var/backup/sure
       ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
         > /var/backup/sure/sure_production.dump.tmp \
         && mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
