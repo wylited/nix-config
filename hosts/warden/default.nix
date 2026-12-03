@@ -109,7 +109,7 @@
   # Vaultwarden) — flip + rebuild + fleet-deploy. Verified: closing makes
   # /api/config report disableUserRegistration=true and registration answer
   # "Registration not allowed".
-  services.vaultwarden-bootstrap.enable = true;
+  services.vaultwarden-bootstrap.enable = false;
 
   # vault.ts.wyli.tech is pinned to the tailnet + loopback on purpose: the
   # fleet relies on the tailnet as the trust boundary, but :443 is also open
