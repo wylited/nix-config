@@ -103,9 +103,13 @@
   # Signups are CLOSED except during a one-time bootstrap window; see the
   # module header and OPERATIONS.md for the 3-step create-account-then-close
   # runbook. Admin UI stays disabled (no ADMIN_TOKEN anywhere).
-  # Bootstrap window is OPEN for this first deploy — flip to false and rebuild
-  # immediately after the account exists (OPERATIONS.md § Vaultwarden).
-  services.vaultwarden-bootstrap.enable = false;
+  # Window is OPEN until the first account exists (tailnet-only + Caddy gate
+  # are the only reachable paths). Create the account, enroll 2FA, then close
+  # it:  sed -i '' 's/enable = true;/enable = false;/' (see OPERATIONS.md §
+  # Vaultwarden) — flip + rebuild + fleet-deploy. Verified: closing makes
+  # /api/config report disableUserRegistration=true and registration answer
+  # "Registration not allowed".
+  services.vaultwarden-bootstrap.enable = true;
 
   # vault.ts.wyli.tech is pinned to the tailnet + loopback on purpose: the
   # fleet relies on the tailnet as the trust boundary, but :443 is also open
