@@ -1,6 +1,8 @@
 # Daily encrypted off-box backup to eez157 (lab-nixos features/backup-target.nix).
 # Client-side borg encryption (repokey-blake2): eez157 only stores ciphertext.
-# Hosts set services.homelabBackup.{enable,paths,exclude,preHook}.
+# Hosts set services.homelabBackup.{enable,paths,exclude,preHook}. Warden does
+# not use it: it defines its own tiered jobs (critical/media) in
+# hosts/warden/default.nix to keep media on a weekly retention of its own.
 #
 # Per-host bring-up (one time; keys/passphrase are NOT in git):
 #   /etc/nix/borg-eez157_ed25519      ssh key; .pub is pasted into lab-nixos

@@ -2,6 +2,23 @@
 # Runs immich + radicale/calino + sure + anki + caddy ingress + dev dockerd.
 { config, lib, pkgs, inputs, ... }:
 
+let
+  # Shared settings for warden's borg jobs on the eez157 repo (see the jobs
+  # block below for the two retention tiers).
+  eez157Repo = {
+    repo = "borg@eez157.ece.ust.hk:/home/backup/warden";
+    encryption = {
+      mode = "repokey-blake2";
+      passCommand = "cat /etc/nix/borg-passphrase";
+    };
+    environment.BORG_RSH =
+      "ssh -i /etc/nix/borg-eez157_ed25519 -o StrictHostKeyChecking=accept-new";
+    persistentTimer = true;
+    doInit = false;          # repo exists; skip the `borg list` probe over the WAN
+    failOnWarnings = false;  # files vanishing mid-read exit 1
+    extraArgs = [ "--lock-wait" "3600" ];  # borg's own default is 1 s
+  };
+in
 {
   imports = [
     ./hardware-configuration.nix
@@ -9,7 +26,6 @@
     ../../modules/lab-cache.nix # makerspace attic cache (pull + push)
     ../../modules/ingress.nix   # caddy + *.ts.wyli.tech wildcard (deSEC DNS-01)
     ../../modules/immich.nix    # plan 12 §2 — native immich + VAAPI + native ML
-    ../../modules/borg-backup.nix # daily encrypted borg -> eez157 (lab-nixos)
     ../../modules/devlanes.nix  # plan 12 §4 — dev-test lane deps + slice
     ../../modules/ai.nix        # pi agent + aichat
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
@@ -413,10 +429,9 @@
 
   system.stateVersion = "26.05";                   # set at first install, then never touch
 
-  # borg unit is sandboxed (ProtectSystem=strict): pre-create the sure dump dir
-  # and allow the job to write it.
+  # The borg jobs are sandboxed (ProtectSystem=strict): pre-create the sure
+  # dump dir and let the critical job write it.
   systemd.tmpfiles.rules = [ "d /var/backup/sure 0700 root root -" ];
-  services.borgbackup.jobs.eez157.readWritePaths = [ "/var/backup/sure" ];
 
   # The Pi is reached over its LAN address (192.168.0.204) on purpose:
   # tailscaled on the Pi serves Tailscale SSH (RunSSH=true), which answers
@@ -427,46 +442,85 @@
   programs.ssh.knownHosts."pi-lan".publicKey =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAtv1cxLa41qVgdC02vB9XzQ/zc23qZLdRWlGjdN16Pe";
 
-  # ================= off-box backup (daily, encrypted, eez157) ================
-  # Immich library + DB dump, sure DB dump, radicale/calino/anki state, home.
-  # Rebuildable stuff (thumbs, transcodes, caches, docker images) is excluded.
-  services.homelabBackup = {
-    enable = true;
-    repo = "warden";
-    paths = [
-      "/srv/immich/library" # originals (~50G); no snapshots cover /srv
-      "/srv/immich/upload"
-      "/srv/immich/profile"
-      "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
-      "/var/backup/sure" # sure pg_dump, taken in preHook
-      "/var/backup/vaultwarden" # consistent snapshot (03:40), NOT the live SQLite
-      "/var/lib/sure/sure.env" # sure encryption keys
-      "/var/lib/radicale"
-      "/var/lib/private/anki-sync-server"
-      "/var/lib/private/AdGuardHome"
-      "/var/lib/tailscale"
-      "/var/lib/nixos"
-      "/var/lib/acme"
-      "/etc/nix" # tokens/passwords/ssh keys; repo is encrypted
-      "/etc/ssh"
-      "/home/wyli"
-    ];
-    exclude = [
-      "/home/wyli/.cache"
-      "/home/wyli/.local/share/pnpm"
-      "/home/wyli/.local/share/containers"
-      "*/node_modules"
-      "*/target"
-      "*/result"
-    ];
-    preHook = ''
-      # fresh consistent vaultwarden snapshot for this very archive
-      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
-      systemctl start postgresqlBackup-immich.service || true
-      ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
-        > /var/backup/sure/sure_production.dump.tmp \
-        && mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
-    '';
+  # ================= off-box backup (encrypted, eez157) ======================
+  # Two independently retained archive families in ONE repo: borg dedupes on
+  # source chunks, so one repo never pays the slow WAN link twice, and explicit
+  # per-tier `archiveBaseName` + `prune.prefix` keep each tier's prune away from
+  # the other's archives (and from the aborted `warden-nixos-eez157-*` seed,
+  # which matches neither prefix).
+  #
+  #   critical  daily 04:00 HKT        dumps, keys, app state, home
+  #   media     weekly Sun 02:00 HKT   Immich originals (~50G), RPO <= 7 days
+  #
+  # The repo's exclusive lock serialises them: a run that starts while the other
+  # one is active waits up to 1 h (`--lock-wait` in eez157Repo) and then fails;
+  # the persistent timer retries it on its next elapse.
+  services.borgbackup.jobs = {
+    critical = eez157Repo // {
+      archiveBaseName = "warden-nixos-critical";
+      compression = "auto,zstd,9"; # small text-ish state: pay CPU, save bytes
+      startAt = "*-*-* 04:00:00 Asia/Hong_Kong";
+      paths = [
+        "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
+        "/var/backup/sure" # sure pg_dump, refreshed in preHook
+        "/var/backup/vaultwarden" # consistent snapshot (03:40), NOT live SQLite
+        "/var/lib/sure/sure.env" # sure encryption keys
+        "/var/lib/radicale"
+        "/var/lib/private/anki-sync-server"
+        "/var/lib/private/AdGuardHome"
+        "/var/lib/tailscale"
+        "/var/lib/nixos"
+        "/var/lib/acme"
+        "/etc/nix" # tokens/passwords/ssh keys; repo is encrypted
+        "/etc/ssh"
+        "/home/wyli"
+      ];
+      exclude = [
+        "/home/wyli/.cache"
+        "/home/wyli/.local/share/pnpm"
+        "/home/wyli/.local/share/containers"
+        "*/node_modules"
+        "*/target"
+        "*/result"
+      ];
+      readWritePaths = [ "/var/backup/sure" ]; # pre-created by tmpfiles above
+      preHook = ''
+        # Fresh dumps or no archive: the job script runs `set -e`, so any
+        # failure here aborts before borg create (never archive stale data).
+        ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+        ${config.systemd.package}/bin/systemctl start postgresqlBackup-immich.service
+        ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
+          > /var/backup/sure/sure_production.dump.tmp
+        mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
+      '';
+      # Retention (7d/4w/6m) is enabled once the first media archive commits:
+      # prune also runs `borg compact`, which deletes chunks no archive references
+      # — i.e. the ~38G the interrupted media seed already uploaded. `keep = { }`
+      # disables prune + compact, so this tier is safe to run before that upload
+      # is anchored by a committed archive.
+      prune = {
+        prefix = "warden-nixos-critical-";
+        keep = { };
+      };
+    };
+
+    media = eez157Repo // {
+      archiveBaseName = "warden-nixos-media";
+      compression = "auto,zstd"; # originals: already incompressible
+      startAt = "Sun 02:00:00 Asia/Hong_Kong";
+      paths = [
+        "/srv/immich/library" # originals (~50G); snapshots do not cover /srv
+        "/srv/immich/upload"
+        "/srv/immich/profile"
+      ];
+      prune = {
+        prefix = "warden-nixos-media-";
+        keep = {
+          weekly = 4;
+          monthly = 6;
+        };
+      };
+    };
   };
 
   # ================= vaultwarden -> Pi (second, off-campus copy) =============
