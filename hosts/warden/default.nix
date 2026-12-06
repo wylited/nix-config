@@ -493,14 +493,17 @@ in
           > /var/backup/sure/sure_production.dump.tmp
         mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
       '';
-      # Retention (7d/4w/6m) is enabled once the first media archive commits:
-      # prune also runs `borg compact`, which deletes chunks no archive references
-      # — i.e. the ~38G the interrupted media seed already uploaded. `keep = { }`
-      # disables prune + compact, so this tier is safe to run before that upload
-      # is anchored by a committed archive.
+      # Prune also runs `borg compact`, which deletes chunks no archive
+      # references. That is only safe once a `warden-nixos-media-*` archive
+      # anchors the initial seed, which it now does; until then `keep = { }`
+      # disabled prune + compact on purpose.
       prune = {
         prefix = "warden-nixos-critical-";
-        keep = { };
+        keep = {
+          daily = 7;
+          weekly = 4;
+          monthly = 6;
+        };
       };
     };
 
