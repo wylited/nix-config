@@ -41,6 +41,7 @@ in
   wyli.ingress.routes = {
     "immich.ts.wyli.tech" = 2283;
     "cal.ts.wyli.tech"    = 8423;  # calino static UI (services.calino, miniserve)
+    "t3.ts.wyli.tech"     = 3773;  # t3server web UI
   };
   services.caddy.virtualHosts = {
     "https://dav.ts.wyli.tech" = {
