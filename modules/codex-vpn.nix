@@ -45,7 +45,6 @@ in
   };
 
   environment.systemPackages = [
-    pkgs.codex
     codex-vpn
     tailscale-codex
   ];
