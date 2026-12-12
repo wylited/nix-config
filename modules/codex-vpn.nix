@@ -18,7 +18,7 @@ let
     export HTTPS_PROXY="http://127.0.0.1:1056"
     export ALL_PROXY="socks5h://127.0.0.1:1055"
     export NO_PROXY="localhost,127.0.0.1,::1"
-    exec ${pkgs.codex}/bin/codex "$@"
+    exec ${pkgs.bun}/bin/bunx @openai/codex@latest "$@"
   '';
 in
 {
