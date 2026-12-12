@@ -292,6 +292,8 @@ in
     fish
     helix
     git
+    gh
+    zoxide
     tailscale
     btrfs-progs
     ryzenadj
