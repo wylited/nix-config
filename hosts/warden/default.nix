@@ -33,6 +33,7 @@ in
     ../../modules/caldav.nix    # radicale
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
     ../../modules/calino.nix    # cal.ts.wyli.tech UI — calino static build on :8423
+    ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
     ../../modules/vaultwarden.nix # vault.ts.wyli.tech — passwords; loopback :8222 + consistent dump
   ];
 
