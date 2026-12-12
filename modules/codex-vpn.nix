@@ -34,8 +34,8 @@ in
         "--tun=userspace-networking"
         "--state=/var/lib/tailscale-codex/tailscaled.state"
         "--socket=/run/tailscale-codex/tailscaled.sock"
-        "--socks5-server=127.0.0.1:1055"
-        "--outbound-http-proxy-listen=127.0.0.1:1056"
+        "--socks5-server=0.0.0.0:1055"
+        "--outbound-http-proxy-listen=0.0.0.0:1056"
       ];
       StateDirectory = "tailscale-codex";
       RuntimeDirectory = "tailscale-codex";
