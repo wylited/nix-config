@@ -50,6 +50,9 @@ in
     tailscale-codex
   ];
 
+  # Allow prebuilt dynamically linked binaries (t3server / T3 SSH runtime) to run on NixOS.
+  programs.nix-ld.enable = true;
+
   systemd.services.t3server = {
     description = "T3 Code server (t3server)";
     after = [ "network-online.target" "tailscaled-codex.service" ];
