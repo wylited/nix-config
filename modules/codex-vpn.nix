@@ -7,6 +7,22 @@
 { pkgs, ... }:
 
 let
+  # t3server keeps its OWN T3 home (.t3-web) and port (3774): T3 Desktop's
+  # "SSH linked environment" spawns `t3 serve --base-dir ~/.t3` on :3773 here,
+  # and two servers cannot own the same userdata dir (ServerAlreadyRunningError,
+  # exit 78/CONFIG). The web UI reaches its backend through Tailscale Serve
+  # (native HTTPS + correct WS Origin), not the Caddy vhost.
+  t3serverRun = pkgs.writeShellScriptBin "t3server-run" ''
+    args=(serve --mode web --host 127.0.0.1 --port 3774 \
+      --base-dir /home/wyli/.t3-web --tailscale-serve --no-browser)
+    # Prefer the pre-installed CLI: `bunx t3@nightly` re-resolves npm on every
+    # start, which a crash loop turns into registry hammering.
+    if [ -x /home/wyli/.bun/bin/t3 ]; then
+      exec /home/wyli/.bun/bin/t3 "''${args[@]}"
+    fi
+    exec ${pkgs.bun}/bin/bunx t3@nightly "''${args[@]}"
+  '';
+
   tailscale-codex = pkgs.writeShellScriptBin "tailscale-codex" ''
     exec ${pkgs.tailscale}/bin/tailscale \
       --socket=/run/tailscale-codex/tailscaled.sock \
@@ -60,6 +76,9 @@ in
     after = [ "network-online.target" "tailscaled-codex.service" ];
     wants = [ "network-online.target" "tailscaled-codex.service" ];
     wantedBy = [ "multi-user.target" ];
+    # Never spin forever on a permanent failure (ownership conflict, bad config).
+    startLimitIntervalSec = 300;
+    startLimitBurst = 5;
 
     serviceConfig = {
       User = "wyli";
@@ -68,11 +87,11 @@ in
       EnvironmentFile = "-/etc/nix/ai-env";
       Environment = [
         "HOME=/home/wyli"
-        "PATH=/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/usr/bin:/bin"
+        "PATH=/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/home/wyli/.bun/bin:/usr/bin:/bin"
       ];
-      ExecStart = "${pkgs.bun}/bin/bunx t3@nightly serve --host 0.0.0.0 --port 3773";
+      ExecStart = "${t3serverRun}/bin/t3server-run";
       Restart = "on-failure";
-      RestartSec = "5s";
+      RestartSec = "10s";
     };
   };
 }

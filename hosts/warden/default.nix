@@ -37,9 +37,11 @@ in
   ];
 
   # caddy terminates the services that run here (custom vhosts live below):
+  # t3server is NOT proxied by caddy: it serves its own HTTPS through Tailscale
+  # Serve (https://warden-nixos.story-tiaki.ts.net), which keeps the WebSocket
+  # Origin check honest instead of rewriting headers at the edge.
   wyli.ingress.routes = {
     "immich.ts.wyli.tech" = 2283;
-    "t3.ts.wyli.tech"     = 3773;  # t3server web UI
   };
   services.caddy.virtualHosts = {
     # sure.ts.wyli.tech: single-user instance (wyli only). The registration
