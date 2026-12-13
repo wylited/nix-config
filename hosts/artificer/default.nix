@@ -116,7 +116,10 @@
   };
 
   services.calino.enable = true;
-  services.vaultwarden-bootstrap.enable = true;
+  # Bootstrap window CLOSED: the single account (wylited@gmail.com) exists and
+  # has 2FA. SIGNUPS_ALLOWED stays false and invites are off (no SMTP). Re-open
+  # only to add another account, then flip this back and redeploy.
+  services.vaultwarden-bootstrap.enable = false;
   # Static HTML/JS/CSS only (zero binaries); substitute the Hydra-cached
   # x86_64-linux build instead of OOM-ing webpack on the 8 GB Pi.
   services.vaultwarden.webVaultPackage =
