@@ -29,7 +29,7 @@ while runtime.exists():
         try:
             active = connection.execute(
                 "SELECT count(*) FROM orchestration_v2_projection_runs "
-                "WHERE status NOT IN ('completed', 'failed', 'interrupted', 'cancelled', 'canceled')"
+                "WHERE status NOT IN ('completed', 'failed', 'interrupted', 'cancelled', 'canceled', 'rolled_back')"
             ).fetchone()[0]
         finally:
             connection.close()

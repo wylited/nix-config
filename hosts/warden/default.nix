@@ -122,6 +122,10 @@ in
     enable = true;
     openFirewall = true;
     nssmdns4 = true;
+    settings = {
+      server.allow-interfaces = [ "enp4s0f3u1" ];
+      publish = { disable-publishing = false; publish-addresses = true; };
+    };
   };
   networking.firewall = {
     enable = true;

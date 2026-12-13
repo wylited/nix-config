@@ -61,6 +61,14 @@ in
 
   # Allow prebuilt dynamically linked binaries (t3server / T3 SSH runtime) to run on NixOS.
   programs.nix-ld.enable = true;
+  # The downloaded T3 browser is an upstream Chromium binary. Make its
+  # dependencies available through the stable nix-ld library path.
+  programs.nix-ld.libraries = with pkgs; [
+    glib nspr nss at-spi2-core dbus libgbm expat libxkbcommon systemd alsa-lib
+    libx11 libxcomposite libxdamage libxext libxfixes libxrandr libxcb
+  ];
+  fonts.fontconfig.enable = true;
+  fonts.packages = with pkgs; [ liberation_ttf noto-fonts-color-emoji ];
 
   systemd.services.t3server = {
     description = "T3 Code server (t3server)";

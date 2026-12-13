@@ -13,7 +13,7 @@ case "$environment" in
 esac
 os=$(uname -s)
 check_web() {
-  curl -fsS --max-time 10 --output /dev/null "$endpoint/" || {
+  curl --noproxy '*' -fsS --max-time 10 --output /dev/null "$endpoint/" || {
     echo "Cannot reach $endpoint. Check Tailscale and the host's T3 server." >&2
     exit 1
   }
