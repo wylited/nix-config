@@ -101,7 +101,10 @@ in
       EnvironmentFile = "-/etc/nix/ai-env";
       Environment = [
         "HOME=/home/wyli"
-        "PATH=/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/home/wyli/.bun/bin:/usr/bin:/bin"
+        # ~/.local/bin first: that is where the only `pi` on this host lives
+        # (npm-managed, see modules/ai.nix). Agents T3 spawns resolve it from
+        # here, so a bare `pi` in a provider config works too.
+        "PATH=/home/wyli/.local/bin:/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/home/wyli/.bun/bin:/usr/bin:/bin"
       ];
       ExecStart = "${t3serverRun}/bin/t3server-run";
       Restart = "on-failure";
