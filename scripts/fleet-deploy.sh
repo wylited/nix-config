@@ -153,6 +153,16 @@ else
 fi
 
 if [ "$HOST_KIND" = darwin ]; then
+  # darwin-rebuild only exists on macOS, and /run/current-system means nothing
+  # anywhere else — so scout-darwin is deployable from the Mac alone.
+  if [ "$(uname -s)" != Darwin ]; then
+    if [ "$MODE" = check ]; then
+      step "$HOST_LABEL: skipped"
+      echo "  scout-darwin can only be checked/deployed from the Mac (this is $(uname -s))"
+      exit 0
+    fi
+    die "scout-darwin can only be deployed from the Mac (this is $(uname -s)); run it there or use ssh into the Mac"
+  fi
   EVAL_CONFIG_ATTR="darwinConfigurations.$FLAKE_ATTR"
 else
   EVAL_CONFIG_ATTR="nixosConfigurations.$FLAKE_ATTR"
