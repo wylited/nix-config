@@ -32,6 +32,7 @@ in
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
     ../../modules/ssh-fleet.nix # canonical wylited SSH key + fleet host keys
     ../../modules/dev-env.nix   # shared dev CLI tools + fish/zoxide/direnv
+    ../../modules/ssh-agent.nix # persistent per-user ssh-agent (linger + systemd user unit)
     ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
     ../../modules/backup-status.nix
     ../../modules/t3-state-backup.nix
