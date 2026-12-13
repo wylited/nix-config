@@ -35,6 +35,9 @@
         --exclude='/usage-*.json' \
         scout-darwin:.t3/userdata/ /var/backup/scout/userdata/
       rsync -a scout-darwin:.t3/backup/statev2.sqlite /var/backup/scout/statev2.sqlite
+      rsync -a scout-darwin:.t3/service.env /var/backup/scout/service.env
+      rsync -a scout-darwin:Library/LaunchAgents/com.t3tools.t3code.service.plist \
+        /var/backup/scout/t3-launch-agent.plist
       date -u +%FT%TZ > /var/backup/scout/last-success
     '';
   };
