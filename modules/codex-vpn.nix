@@ -12,9 +12,13 @@ let
   # and two servers cannot own the same userdata dir (ServerAlreadyRunningError,
   # exit 78/CONFIG). The web UI reaches its backend through Tailscale Serve
   # (native HTTPS + correct WS Origin), not the Caddy vhost.
+  #
+  # Serve port MUST be 8443, not 443: tailscaled intercepts :443 on the tailnet
+  # interface for "serve", which would swallow every *.ts.wyli.tech request
+  # before caddy sees it (browser gets a TLS alert, caddy logs nothing).
   t3serverRun = pkgs.writeShellScriptBin "t3server-run" ''
     args=(serve --mode web --host 127.0.0.1 --port 3774 \
-      --base-dir /home/wyli/.t3-web --tailscale-serve --no-browser)
+      --base-dir /home/wyli/.t3-web --tailscale-serve --tailscale-serve-port 8443 --no-browser)
     # Prefer the pre-installed CLI: `bunx t3@nightly` re-resolves npm on every
     # start, which a crash loop turns into registry hammering.
     if [ -x /home/wyli/.bun/bin/t3 ]; then
