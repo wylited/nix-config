@@ -34,6 +34,8 @@ in
   systemd.tmpfiles.rules = [ "d ${stateDir} 0755 root root -" ];
   systemd.services = lib.mapAttrs' (name: job:
     lib.nameValuePair "borgbackup-job-${name}" {
+      # A configuration switch must not discard an archive still uploading.
+      restartIfChanged = false;
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       serviceConfig = {
