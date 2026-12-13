@@ -75,6 +75,10 @@ case "$HOST" in
     FLAKE_ATTR="warden"
     DEFAULT_SSH="warden"
     TARGET_HOSTNAME="warden-nixos"
+    # Real path, not Repos/nix-config: `path:` refuses a symlink as its root
+    # ("error: file '...-source' is a symlink"), and warden's Repos/nix-config
+    # is a symlink to this canonical checkout.
+    HOST_REMOTE_REPO="/home/wyli/research/homelab/config"
     ;;
   pi|artificer|artificer-nixos)
     HOST_KIND="nixos"
@@ -82,6 +86,7 @@ case "$HOST" in
     FLAKE_ATTR="artificer-nixos"
     DEFAULT_SSH="pi"
     TARGET_HOSTNAME="artificer-nixos"
+    HOST_REMOTE_REPO="/home/wyli/Repos/nix-config"
     ;;
   scout-darwin|mac)
     HOST_KIND="darwin"
@@ -287,9 +292,7 @@ if [ "$LOCAL_HOST_NAME" = "$TARGET_HOSTNAME" ]; then
   SSH_TARGET=""
 else
   RUN_MODE=ssh
-  # warden reaches its canonical checkout through Repos/nix-config (a symlink
-  # to research/homelab/config); pi keeps a plain checkout there.
-  REMOTE_REPO=/home/wyli/Repos/nix-config
+  REMOTE_REPO="$HOST_REMOTE_REPO"
   SSH_TARGET=${FLEET_SSH_TARGET:-$DEFAULT_SSH}
 fi
 FLAKE_BASE="path:$REMOTE_REPO"
