@@ -34,6 +34,8 @@ in
     ../../modules/ssh-fleet.nix # canonical wylited SSH key + fleet host keys
     ../../modules/dev-env.nix   # shared dev CLI tools + fish/zoxide/direnv
     ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
+    ../../modules/backup-status.nix
+    ../../modules/t3-state-backup.nix
   ];
 
   # caddy terminates the services that run here (custom vhosts live below):
@@ -238,6 +240,7 @@ in
     random_page_cost = 1.2;          # NVMe (immich ssd.conf value)
     effective_io_concurrency = 200;  # NVMe (immich ssd.conf value)
   };
+  services.postgresqlBackup.databases = [ "ms_dev" "procurement" ];
 
   services.tlp.enable = true;      # laptop power (Arch: tlp + tlp-pd + tlp-rdw)
 
@@ -366,6 +369,9 @@ in
         "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
         "/var/backup/sure" # sure pg_dump, refreshed in preHook
         "/var/lib/sure/sure.env" # sure encryption keys
+        "/var/lib/sure/storage" # uploaded documents alongside the database dump
+        "/var/backup/t3" # SQLite online backups of T3 history
+        "/var/backup/scout" # latest successful Mac T3 state copy
         "/var/lib/tailscale"
         "/var/lib/tailscale-codex"
         "/var/lib/nixos"
@@ -380,6 +386,8 @@ in
         "/home/wyli/.local/share/containers"
         "/home/wyli/.bun"
         "/home/wyli/.t3/runtime"
+        "/home/wyli/.t3/userdata/logs"
+        "/home/wyli/.t3-web/userdata/logs"
         "/home/wyli/.npm"
         "/home/wyli/gpu-evidence-*"
         "/home/wyli/research/homelab/infra/gcp-ranger/.terraform"  # 125M provider cache, `terraform init` regenerates it
@@ -391,7 +399,18 @@ in
       preHook = ''
         # Fresh dumps or no archive: the job script runs `set -e`, so any
         # failure here aborts before borg create (never archive stale data).
-        ${config.systemd.package}/bin/systemctl start postgresqlBackup-immich.service
+        ${config.systemd.package}/bin/systemctl start postgresqlBackup-immich.service postgresqlBackup-ms_dev.service postgresqlBackup-procurement.service t3-state-backup.service
+        # Compose can be active while Postgres is still starting. Bound the
+        # wait and fail the run if the database never becomes ready.
+        ready=0
+        for attempt in $(seq 1 30); do
+          if ${pkgs.docker}/bin/docker exec sure-db-1 pg_isready -U sure_user -d sure_production >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          sleep 2
+        done
+        [ "$ready" -eq 1 ] || { echo "Sure database was not ready within 60 seconds" >&2; exit 1; }
         ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
           > /var/backup/sure/sure_production.dump.tmp
         mv /var/backup/sure/sure_production.dump.tmp /var/backup/sure/sure_production.dump
@@ -427,6 +446,11 @@ in
         };
       };
     };
+  };
+
+  systemd.services.borgbackup-job-critical = {
+    after = [ "sure.service" "postgresql.service" ];
+    requires = [ "sure.service" "postgresql.service" ];
   };
 
   # ================= borg target: second copy of pi's vaultwarden ==============

@@ -36,6 +36,7 @@
     ../../modules/caldav.nix      # radicale CalDAV/CardDAV (:5232)
     ../../modules/calino.nix      # cal.ts.wyli.tech UI (:8423)
     ../../modules/borg-backup.nix # daily encrypted borg -> eez157 (lab-nixos)
+    ../../modules/backup-status.nix
   ];
 
   # ================= resilience (SD card is the only disk) ===================
@@ -187,7 +188,7 @@
     paths = [
       "/var/backup/vaultwarden"
       "/var/lib/radicale"
-      "/var/lib/private/anki-sync-server"
+      "/var/backup/anki"
       "/var/lib/acme"
       "/var/lib/tailscale"
       "/var/lib/nixos"
@@ -204,13 +205,23 @@
       "*/result"
     ];
     preHook = ''
-      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service anki-backup.service
+    '';
+  };
+
+  systemd.tmpfiles.rules = [ "d /var/backup/anki 0700 root root -" ];
+  systemd.services.anki-backup = {
+    description = "Anki SQLite online snapshots and media for Borg";
+    serviceConfig = { Type = "oneshot"; UMask = "0077"; };
+    script = ''
+      ${pkgs.python3}/bin/python3 ${../../modules/sqlite-snapshot.py} tree \
+        /var/lib/private/anki-sync-server /var/backup/anki
     '';
   };
 
   services.borgbackup.jobs.vaultwarden-warden = {
     repo = "ssh://borg@100.68.142.0/var/lib/borgbackup/vaultwarden";
-    paths = [ "/var/backup/vaultwarden" ];
+    paths = [ "/var/backup/vaultwarden" "/var/backup/anki" ];
     encryption = {
       mode = "repokey-blake2";
       passCommand = "cat /etc/nix/borg-warden-passphrase";
@@ -222,7 +233,7 @@
     startAt = "*-*-* 04:20:00 Asia/Hong_Kong";
     persistentTimer = true;
     preHook = ''
-      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service anki-backup.service
     '';
     prune.keep = {
       daily = 7;
