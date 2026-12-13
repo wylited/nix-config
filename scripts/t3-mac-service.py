@@ -67,6 +67,12 @@ def main():
     for source in (settings_path, env_path):
         if source.exists():
             shutil.copy2(source, backup / source.name)
+    if cli.exists():
+        shutil.copy2(cli, backup / "t3-launcher")
+
+    # Download the standalone CLI before stopping Desktop. This also removes
+    # the command's dependency on the installed Electron app bundle.
+    subprocess.run([str(cli), "install"], check=True)
 
     pid = desktop_server_pid(userdata / "server-runtime.json")
     if pid is not None:
