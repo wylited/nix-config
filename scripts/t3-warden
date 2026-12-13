@@ -12,6 +12,15 @@ case "$environment" in
   *) echo 'Environment must be warden or scout.' >&2; exit 2 ;;
 esac
 os=$(uname -s)
+active_cli() {
+  local version binary
+  version=$(python3 -c 'import json,pathlib; print(json.load(open(pathlib.Path.home()/".t3/userdata/server-runtime.json"))["serverVersion"])')
+  for binary in "$HOME/.t3/runtime/versions/$version/t3" "$HOME/.local/bin/t3" "$HOME/.bun/bin/t3"; do
+    if [[ -x $binary ]]; then printf '%s\n' "$binary"; return; fi
+  done
+  echo 'The running T3 version has no installed CLI.' >&2
+  return 1
+}
 check_web() {
   curl --noproxy '*' -fsS --max-time 10 --output /dev/null "$endpoint/" || {
     echo "Cannot reach $endpoint. Check Tailscale and the host's T3 server." >&2
@@ -57,6 +66,10 @@ case "$action" in
       echo 'Run pairing in Terminal, or use ssh -t.' >&2; exit 1
     fi
     check_web
+    if [[ $os == Darwin && $action == json && $environment == scout ]]; then
+      cli=$(active_cli)
+      exec "$cli" auth pairing create --base-dir "$HOME/.t3" --ttl 5m --base-url "$endpoint" --json
+    fi
     if [[ $os == Darwin ]]; then
       if [[ $action == json ]]; then tty_option=(); else tty_option=(-t); fi
       exec ssh "${tty_option[@]}" -o ConnectTimeout=10 -o StrictHostKeyChecking=yes warden \
@@ -64,9 +77,10 @@ case "$action" in
     fi
     if [[ $environment == scout ]]; then
       payload=$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 scout-darwin \
-        '~/.local/bin/t3 auth pairing create --base-dir ~/.t3 --ttl 5m --base-url https://t3-scout.ts.wyli.tech --json')
+        '~/.local/bin/t3-warden json scout')
     else
-      payload=$("$HOME/.bun/bin/t3" auth pairing create --base-dir "$HOME/.t3" --ttl 5m --base-url "$site" --json)
+      cli=$(active_cli)
+      payload=$("$cli" auth pairing create --base-dir "$HOME/.t3" --ttl 5m --base-url "$site" --json)
     fi
     if [[ $action == json ]]; then printf '%s\n' "$payload"; exit; fi
     link=$(printf '%s' "$payload" | python3 -c 'import json,sys,urllib.parse as u; d=json.load(sys.stdin); environment=sys.argv[1]; link=d["pairUrl"]; print(link if environment=="warden" else "https://t3.ts.wyli.tech/pair?host="+u.quote("https://t3-scout.ts.wyli.tech",safe="")+"&label=scout-darwin#token="+u.quote(d["credential"],safe=""))' "$environment")
