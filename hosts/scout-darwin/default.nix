@@ -73,6 +73,9 @@ in
     raycast
     zoxide
     fzy
+    fzf
+    tmux
+    direnv
     wireshark
     tshark
     ghidra
