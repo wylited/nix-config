@@ -27,12 +27,12 @@
 
   programs.fish.interactiveShellInit = ''
     # sshd/pam_systemd normally export XDG_RUNTIME_DIR; service-spawned shells
-    # (T3 Code agents) start with neither variable, so fall back to the
-    # per-uid runtime dir. A forwarded agent (sshd's SSH_AUTH_SOCK) wins.
+    # (T3 Code agents) start with neither variable, so derive the socket path
+    # from the uid. A forwarded agent (sshd's SSH_AUTH_SOCK) wins.
     if not set -q SSH_AUTH_SOCK
-      set -lx runtime $XDG_RUNTIME_DIR
-      if not set -q runtime
-        set runtime /run/user/(id -u)
+      set -l runtime /run/user/(id -u)
+      if set -q XDG_RUNTIME_DIR
+        set runtime $XDG_RUNTIME_DIR
       end
       if test -S $runtime/ssh-agent
         set -gx SSH_AUTH_SOCK $runtime/ssh-agent
