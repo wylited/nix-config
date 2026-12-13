@@ -49,7 +49,9 @@ paths keep working. Deploys may also run from the Mac; both origins are supporte
   `PLAN.md`); on warden that is the same tree the repo lives in.
 - **Host-side secrets (never in git or nix store)**:
 - `warden` `/etc/nix/`: `warden-passwd`, `acme-desec-env`, `attic-token.txt`,
-  `ai-env`, `ecemaker_build_ed25519`, `netrc`, `borg-eez157_ed25519`, `borg-passphrase`
+  `ecemaker_build_ed25519`, `netrc`, `borg-eez157_ed25519`, `borg-passphrase`
+- Model-provider keys are **not** in `/etc/nix` any more: they live in
+  `~/.pi/agent/auth.json` (`0600`) per host (`open-design`, `lithosai`)
 - `warden` `/var/lib/sure/sure.env`
 - `pi` `/etc/nix/`: `acme-desec-env`, `anki-passwd`, `borg-eez157_ed25519`,
   `borg-passphrase`, `borg-warden_ed25519`, `borg-warden-passphrase`

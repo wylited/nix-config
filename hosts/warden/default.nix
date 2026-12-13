@@ -27,7 +27,6 @@ in
     ../../modules/ingress.nix   # caddy + *.ts.wyli.tech wildcard (deSEC DNS-01)
     ../../modules/immich.nix    # plan 12 §2 — native immich + VAAPI + native ML
     ../../modules/devlanes.nix  # plan 12 §4 — dev-test lane deps + slice
-    ../../modules/ai.nix        # pi agent + aichat
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
     ../../modules/sure.nix      # sure.ts.wyli.tech — personal finance (vendored compose behind caddy)
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps

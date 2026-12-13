@@ -98,12 +98,12 @@ in
       User = "wyli";
       Group = "users";
       WorkingDirectory = "/home/wyli";
-      EnvironmentFile = "-/etc/nix/ai-env";
       Environment = [
         "HOME=/home/wyli"
-        # ~/.local/bin first: that is where the only `pi` on this host lives
-        # (npm-managed, see modules/ai.nix). Agents T3 spawns resolve it from
-        # here, so a bare `pi` in a provider config works too.
+        # ~/.local/bin first: pi is the ONLY agent binary there (user-managed
+        # npm install, `pi update self`; all state in ~/.pi/agent). Nix installs
+        # no pi, so there is no second copy to shadow it. Agents T3 spawns
+        # resolve it from this PATH, so a bare `pi` provider config works.
         "PATH=/home/wyli/.local/bin:/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/home/wyli/.bun/bin:/usr/bin:/bin"
       ];
       ExecStart = "${t3serverRun}/bin/t3server-run";
