@@ -27,8 +27,14 @@
   imports = [
     "${inputs.nixpkgs}/nixos/modules/installer/sd-card/sd-image-aarch64.nix"
     ./hardware-configuration.nix
-    ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
-    ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
+    ../../modules/git.nix         # system git identity (/etc/gitconfig) — commits link to wylited
+    ../../modules/hardening.nix   # fleet baseline: key-only sshd + journald caps
+    ../../modules/ssh-fleet.nix   # canonical wylited SSH key + fleet host keys
+    ../../modules/dev-env.nix     # shared dev CLI tools + fish/zoxide/direnv
+    ../../modules/ingress.nix     # caddy + *.ts.wyli.tech wildcard (deSEC DNS-01)
+    ../../modules/vaultwarden.nix # vault.ts.wyli.tech — loopback :8222 + dump
+    ../../modules/caldav.nix      # radicale CalDAV/CardDAV (:5232)
+    ../../modules/calino.nix      # cal.ts.wyli.tech UI (:8423)
     ../../modules/borg-backup.nix # daily encrypted borg -> eez157 (lab-nixos)
   ];
 
@@ -48,6 +54,9 @@
 
   networking.hostName = "artificer-nixos";
   networking.networkmanager.enable = true; # ethernet DHCP out of the box
+  networking.firewall.allowedTCPPorts = [ 22 ];
+
+  zramSwap.enable = true;
 
   # WiFi fallback (Pi 5 = same CYW43455 as Pi 4): brcmfmac is in the generic
   # aarch64 kernel (arm64 defconfig, as module) but the image ships no
@@ -84,57 +93,134 @@
     nssmdns4 = true;
   };
 
-  # key baked in — this is the ONLY way in on first boot (no display, no password)
+  # Fleet keys: wylited pubkey lives in modules/ssh-fleet.nix; add warden's
+  # unattended fleet key so warden can SSH directly into pi.
   users.users.wyli = {
     isNormalUser = true;
     extraGroups = [ "wheel" "networkmanager" ];
     shell = pkgs.fish;
     openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuAd/BlQgZGZZ+6iAr0wsolROisfVsuvp+4h3KaARLJ wylited"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOgNR/udHbC5p7tZCYfmbsXewFvyLzz+d5aH6ngGAfJz wyli@warden-fleet"
     ];
   };
-  users.users.root.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuAd/BlQgZGZZ+6iAr0wsolROisfVsuvp+4h3KaARLJ wylited"
-  ];
   # headless bring-up: no password hash exists, so sudo must not ask for one.
   security.sudo.wheelNeedsPassword = false;
-
-  programs.fish.enable = true;
 
   environment.systemPackages = with pkgs; [
     libraspberrypi   # raspinfo, vcgencmd etc.
   ];
 
-  system.stateVersion = "26.05";
-
-  # ================= borg target: second copy of warden's vaultwarden =======
-  # The Pi serves exactly ONE repo, scoped to the key in hosts/warden
-  # (/etc/nix/borg-pi_ed25519). `borg serve --restrict-to-repository` means
-  # that key cannot read or write anything else on the Pi, and the 10G quota
-  # bounds SD-card use. Not append-only: warden prunes its own archives
-  # (7d/4w/6m), which needs delete rights; ransomware-grade immutability is
-  # out of scope here.
-  services.borgbackup.repos.vaultwarden = {
-    path = "/var/lib/borgbackup/vaultwarden";
-    authorizedKeys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDSh8vCudp+4BeMOFQxe5mtS/rdWM5IH4HrkuOAs9Ns4 warden-borg-pi"
-    ];
-    quota = "10G";
+  # ================= core always-on services (moved from warden) ===========
+  wyli.ingress.routes = {
+    "cal.ts.wyli.tech" = 8423;
   };
 
-  # Off-box backup (daily, encrypted, eez157). Pi state is tiny.
+  services.calino.enable = true;
+  services.vaultwarden-bootstrap.enable = true;
+
+  services.anki-sync-server = {
+    enable = true;
+    address = "127.0.0.1";
+    port = 27701;
+    users = [
+      { username = "wyli"; passwordFile = "/etc/nix/anki-passwd"; }
+    ];
+  };
+
+  services.caddy.virtualHosts = {
+    "https://vault.ts.wyli.tech" = {
+      useACMEHost = "ts.wyli.tech";
+      extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
+
+        reverse_proxy 127.0.0.1:8222 {
+          header_up X-Real-IP {remote_host}
+        }
+      '';
+    };
+
+    "https://dav.ts.wyli.tech" = {
+      useACMEHost = "ts.wyli.tech";
+      extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
+
+        reverse_proxy 127.0.0.1:5232
+        @cors_preflight method OPTIONS
+        respond @cors_preflight 204
+        header Access-Control-Allow-Origin "*"
+        header Access-Control-Allow-Methods "GET, HEAD, PUT, POST, PROPFIND, PROPPATCH, REPORT, OPTIONS, DELETE, MKCOL, MKCALENDAR, MOVE, COPY"
+        header Access-Control-Allow-Headers "Authorization, Depth, Content-Type, If-Match, If-None-Match, Prefer"
+        header Access-Control-Expose-Headers "ETag, DAV"
+      '';
+    };
+
+    "https://anki.ts.wyli.tech" = {
+      useACMEHost = "ts.wyli.tech";
+      extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
+
+        reverse_proxy 127.0.0.1:27701 {
+          transport http {
+            read_buffer 512k
+          }
+        }
+      '';
+    };
+  };
+
+  system.stateVersion = "26.05";
+
+  # Off-box backup (daily, encrypted, eez157) + second copy of Vaultwarden -> warden.
   services.homelabBackup = {
     enable = true;
     repo = "pi";
     paths = [
+      "/var/backup/vaultwarden"
+      "/var/lib/radicale"
+      "/var/lib/private/anki-sync-server"
+      "/var/lib/acme"
       "/var/lib/tailscale"
       "/var/lib/nixos"
-      "/var/lib/nsd" # authoritative ts.wyli.tech zone
-      "/var/lib/caddy"
       "/etc/nix"
       "/etc/ssh"
       "/home/wyli"
     ];
-    exclude = [ "/home/wyli/.cache" "/home/wyli/.local/bin/agy" "*/node_modules" "*/result" ];
+    exclude = [
+      "/home/wyli/.cache"
+      "/home/wyli/.local/bin/agy"
+      "/home/wyli/.bun"
+      "/home/wyli/.t3/runtime"
+      "*/node_modules"
+      "*/result"
+    ];
+    preHook = ''
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+    '';
+  };
+
+  services.borgbackup.jobs.vaultwarden-warden = {
+    repo = "ssh://borg@100.68.142.0/var/lib/borgbackup/vaultwarden";
+    paths = [ "/var/backup/vaultwarden" ];
+    encryption = {
+      mode = "repokey-blake2";
+      passCommand = "cat /etc/nix/borg-warden-passphrase";
+    };
+    environment = {
+      BORG_RSH = "ssh -i /etc/nix/borg-warden_ed25519 -o StrictHostKeyChecking=yes";
+    };
+    compression = "auto,zstd";
+    startAt = "*-*-* 04:20:00 Asia/Hong_Kong";
+    persistentTimer = true;
+    preHook = ''
+      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
+    '';
+    prune.keep = {
+      daily = 7;
+      weekly = 4;
+      monthly = 6;
+    };
   };
 }

@@ -36,7 +36,7 @@
     # keyboard-interactive can still prompt for account passwords.
     PasswordAuthentication = lib.mkDefault false;
     KbdInteractiveAuthentication = lib.mkDefault false;
-    PermitRootLogin = lib.mkDefault "prohibit-password"; # keys only
+    PermitRootLogin = lib.mkDefault "no";
   };
 
   # journald.conf keys; mkDefault lets a host override any single key.

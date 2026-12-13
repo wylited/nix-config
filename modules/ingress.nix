@@ -47,13 +47,16 @@
       virtualHosts = lib.mapAttrs
         (_: p: {
           useACMEHost = "ts.wyli.tech";
-          extraConfig = "reverse_proxy 127.0.0.1:${toString p}";
+          extraConfig = ''
+            @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+            respond @not_tailnet 404
+            reverse_proxy 127.0.0.1:${toString p}
+          '';
         })
         config.wyli.ingress.routes;
     };
 
-    # DNS-01 needs no inbound 80; caddy only serves :443.
-    # Opened globally because the USB LAN NIC name (enp4s0f3u1) does not match `end0`.
-    networking.firewall.allowedTCPPorts = [ 443 ];
+    # Tailscale is the trust boundary; keep :443 closed on LAN/WAN.
+    networking.firewall.trustedInterfaces = [ "tailscale0" ];
   };
 }

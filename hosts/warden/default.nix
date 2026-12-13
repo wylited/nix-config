@@ -30,33 +30,18 @@ in
     ../../modules/ai.nix        # pi agent + aichat
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
     ../../modules/sure.nix      # sure.ts.wyli.tech — personal finance (vendored compose behind caddy)
-    ../../modules/caldav.nix    # radicale
     ../../modules/hardening.nix # fleet baseline: key-only sshd + journald caps
-    ../../modules/calino.nix    # cal.ts.wyli.tech UI — calino static build on :8423
+    ../../modules/ssh-fleet.nix # canonical wylited SSH key + fleet host keys
+    ../../modules/dev-env.nix   # shared dev CLI tools + fish/zoxide/direnv
     ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
-    ../../modules/vaultwarden.nix # vault.ts.wyli.tech — passwords; loopback :8222 + consistent dump
   ];
 
   # caddy terminates the services that run here (custom vhosts live below):
   wyli.ingress.routes = {
     "immich.ts.wyli.tech" = 2283;
-    "cal.ts.wyli.tech"    = 8423;  # calino static UI (services.calino, miniserve)
     "t3.ts.wyli.tech"     = 3773;  # t3server web UI
   };
   services.caddy.virtualHosts = {
-    "https://dav.ts.wyli.tech" = {
-      useACMEHost = "ts.wyli.tech";
-      extraConfig = ''
-        reverse_proxy 127.0.0.1:5232
-        @cors_preflight method OPTIONS
-        respond @cors_preflight 204
-        header Access-Control-Allow-Origin "*"
-        header Access-Control-Allow-Methods "GET, HEAD, PUT, POST, PROPFIND, PROPPATCH, REPORT, OPTIONS, DELETE, MKCOL, MKCALENDAR, MOVE, COPY"
-        header Access-Control-Allow-Headers "Authorization, Depth, Content-Type, If-Match, If-None-Match, Prefer"
-        header Access-Control-Expose-Headers "ETag, DAV"
-      '';
-    };
-
     # sure.ts.wyli.tech: single-user instance (wyli only). The registration
     # surface is closed at the edge — sign-up and the password/confirmation/
     # unlock flows (dead weight: no SMTP) get a bare 404; only sign-in, the
@@ -66,6 +51,8 @@ in
     "https://sure.ts.wyli.tech" = {
       useACMEHost = "ts.wyli.tech";
       extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
         @signup path /users/sign_up /users/sign_up/* /users/password /users/password/* /users/confirmation /users/confirmation/* /users/unlock /users/unlock/*
         respond @signup 404
         reverse_proxy 127.0.0.1:3000
@@ -80,6 +67,8 @@ in
     "https://mail.ts.wyli.tech" = {
       useACMEHost = "ts.wyli.tech";
       extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
         redir /inbox /inbox/ 308
         handle_path /inbox/* {
           rewrite * /api/v1/ultra-zai/anthropic{path}
@@ -89,79 +78,11 @@ in
         }
       '';
     };
-
-    # anki.ts.wyli.tech: official Anki sync server (services.anki-sync-server,
-    # loopback :27701). Hand-rolled rather than a wyli.ingress.routes entry
-    # because Anki's docs require a larger proxy read buffer for media sync.
-    # TLS floor: caddy's default (1.2) — iOS clients reject 1.3-only servers.
-    "https://anki.ts.wyli.tech" = {
-      useACMEHost = "ts.wyli.tech";
-      extraConfig = ''
-        reverse_proxy 127.0.0.1:27701 {
-          transport http {
-            read_buffer 512k
-          }
-        }
-      '';
-    };
   };
-
-  # calino — the CalDAV/CardDAV web client (modules/calino.nix), nix-built
-  # static site on :8423 behind the cal.ts.wyli.tech vhost above. Talks
-  # cross-origin to radicale via dav.ts.wyli.tech (CORS there). The account,
-  # dummy password, and master password are preconfigured in the module, so
-  # the first load is already connected — no login, no setup screen.
-  services.calino.enable = true;
 
   # sure — personal finance (modules/sure.nix, vendored compose behind caddy).
   # Secrets: /var/lib/sure/sure.env (root 0600).
   services.sure.enable = true;
-
-  # vaultwarden — passwords (modules/vaultwarden.nix), loopback :8222.
-  # Signups are CLOSED except during a one-time bootstrap window; see the
-  # module header and OPERATIONS.md for the 3-step create-account-then-close
-  # runbook. Admin UI stays disabled (no ADMIN_TOKEN anywhere).
-  # Window is OPEN until the first account exists (tailnet-only + Caddy gate
-  # are the only reachable paths). Create the account, enroll 2FA, then close
-  # it:  sed -i '' 's/enable = true;/enable = false;/' (see OPERATIONS.md §
-  # Vaultwarden) — flip + rebuild + fleet-deploy. Verified: closing makes
-  # /api/config report disableUserRegistration=true and registration answer
-  # "Registration not allowed".
-  services.vaultwarden-bootstrap.enable = false;
-
-  # vault.ts.wyli.tech is pinned to the tailnet + loopback on purpose: the
-  # fleet relies on the tailnet as the trust boundary, but :443 is also open
-  # on the LAN NIC, so a LAN client sending Host: vault.ts.wyli.tech would
-  # otherwise reach it. The vhost is hand-rolled (not a wyli.ingress.routes
-  # entry) because ingress.routes only emits a bare reverse_proxy and this
-  # one needs remote_ip gating plus X-Real-IP for Vaultwarden's ratelimits.
-  services.caddy.virtualHosts."https://vault.ts.wyli.tech" = {
-    useACMEHost = "ts.wyli.tech";
-    extraConfig = ''
-      @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
-      respond @not_tailnet 404
-
-      reverse_proxy 127.0.0.1:8222 {
-        header_up X-Real-IP {remote_host}
-      }
-    '';
-  };
-
-  # anki — official self-hosted sync server (replaces AnkiWeb for desktop/mobile).
-  # State: /var/lib/anki-sync-server (covered by root snapper config).
-  # passwordFile is a STRING on purpose so it never enters the nix store.
-  services.anki-sync-server = {
-    enable = true;
-    address = "127.0.0.1";
-    port = 27701;
-    users = [
-      { username = "wyli"; passwordFile = "/etc/nix/anki-passwd"; }
-    ];
-  };
-
-  # latest immich from the rolling input (3.4.1+)
-  services.immich.package =
-    inputs.nixpkgs-immich.legacyPackages.x86_64-linux.immich;
 
   # ================= boot / basics =================
   boot.loader.systemd-boot.enable = true;          # same layout the Arch install used (kept across the NixOS reinstall)
@@ -286,14 +207,8 @@ in
   };
   environment.systemPackages = with pkgs; [
     inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex  # on ssh PATH, not just ~/.nix-profile
-    bun
     pnpm
     docker-compose
-    fish
-    helix
-    git
-    gh
-    zoxide
     tailscale
     btrfs-progs
     ryzenadj
@@ -411,23 +326,13 @@ in
   users.users.wyli = {
     isNormalUser = true;
     # yescrypt hash at /etc/nix/warden-passwd (root:root 0600, NOT in git —
-    # repo is public). Console/sudo login; sshd stays key-only + tailscale ssh.
+    # repo is public). Console/sudo login; sshd stays key-only.
     hashedPasswordFile = "/etc/nix/warden-passwd";
     uid = 1000;                                    # backup restore preserves ownership
     extraGroups = [ "wheel" "networkmanager" "docker" ];
     shell = pkgs.fish;
     linger = true;                                 # rex personal server survives logout
-    openssh.authorizedKeys.keys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuAd/BlQgZGZZ+6iAr0wsolROisfVsuvp+4h3KaARLJ wylited"
-      # dsh's deploy key removed 2026-11-18: the web agent is unauthenticated
-      # (tailnet/LAN reachable) and this key was NOPASSWD root. Fleet work
-      # belongs to a local interactive agent on the Mac over `ssh warden`.
-    ];
   };
-  users.users.root.openssh.authorizedKeys.keys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuAd/BlQgZGZZ+6iAr0wsolROisfVsuvp+4h3KaARLJ wylited"
-  ];
-  programs.fish.enable = true;
 
   # home-manager wiring lives in flake.nix (shared home/wyli.nix)
 
@@ -436,15 +341,6 @@ in
   # The borg jobs are sandboxed (ProtectSystem=strict): pre-create the sure
   # dump dir and let the critical job write it.
   systemd.tmpfiles.rules = [ "d /var/backup/sure 0700 root root -" ];
-
-  # The Pi is reached over its LAN address (192.168.0.204) on purpose:
-  # tailscaled on the Pi serves Tailscale SSH (RunSSH=true), which answers
-  # tailnet :22 itself and never consults authorized_keys — so the repo-scoped
-  # `borg` forced command is unreachable over the tailnet. Pin the LAN host
-  # key so the (ProtectSystem=strict) job never needs to write known_hosts.
-  programs.ssh.knownHosts."pi-lan".hostNames = [ "192.168.0.204" ];
-  programs.ssh.knownHosts."pi-lan".publicKey =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAtv1cxLa41qVgdC02vB9XzQ/zc23qZLdRWlGjdN16Pe";
 
   # ================= off-box backup (encrypted, eez157) ======================
   # Two independently retained archive families in ONE repo: borg dedupes on
@@ -467,12 +363,9 @@ in
       paths = [
         "/var/backup/postgresql" # immich/ms_dev/procurement dumps (03:15)
         "/var/backup/sure" # sure pg_dump, refreshed in preHook
-        "/var/backup/vaultwarden" # consistent snapshot (03:40), NOT live SQLite
         "/var/lib/sure/sure.env" # sure encryption keys
-        "/var/lib/radicale"
-        "/var/lib/private/anki-sync-server"
-        "/var/lib/private/AdGuardHome"
         "/var/lib/tailscale"
+        "/var/lib/tailscale-codex"
         "/var/lib/nixos"
         "/var/lib/acme"
         "/etc/nix" # tokens/passwords/ssh keys; repo is encrypted
@@ -483,6 +376,10 @@ in
         "/home/wyli/.cache"
         "/home/wyli/.local/share/pnpm"
         "/home/wyli/.local/share/containers"
+        "/home/wyli/.bun"
+        "/home/wyli/.t3/runtime"
+        "/home/wyli/.npm"
+        "/home/wyli/gpu-evidence-*"
         "*/node_modules"
         "*/target"
         "*/result"
@@ -491,7 +388,6 @@ in
       preHook = ''
         # Fresh dumps or no archive: the job script runs `set -e`, so any
         # failure here aborts before borg create (never archive stale data).
-        ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
         ${config.systemd.package}/bin/systemctl start postgresqlBackup-immich.service
         ${pkgs.docker}/bin/docker exec sure-db-1 pg_dump -U sure_user -Fc sure_production \
           > /var/backup/sure/sure_production.dump.tmp
@@ -514,7 +410,7 @@ in
     media = eez157Repo // {
       archiveBaseName = "warden-nixos-media";
       compression = "auto,zstd"; # originals: already incompressible
-      startAt = "Sun 02:00:00 Asia/Hong_Kong";
+      startAt = "Sun 05:00:00 Asia/Hong_Kong"; # after 04:00 critical job so locks don't collide
       paths = [
         "/srv/immich/library" # originals (~50G); snapshots do not cover /srv
         "/srv/immich/upload"
@@ -530,52 +426,15 @@ in
     };
   };
 
-  # ================= vaultwarden -> Pi (second, off-campus copy) =============
-  # Why a second job: eez157 is a campus host; if it is unreachable or its
-  # access changes, the password database would have no off-box copy at all.
-  # The Pi holds the same consistent snapshot under a *separate* repo key and
-  # a *separate* passphrase, so losing one target's credentials does not
-  # expose the other.
-  #
-  # Why the LAN address: tailscaled on the Pi runs Tailscale SSH (RunSSH=true)
-  # and answers tailnet :22 itself, bypassing authorized_keys — the repo-scoped
-  # `borg` forced command only exists for plain sshd, i.e. the LAN NIC. The
-  # host key is pinned in programs.ssh.knownHosts above because the unit runs
-  # ProtectSystem=strict and must not write known_hosts.
-  #
-  # 04:20 Asia/Hong_Kong, after the 03:40 dump and the 04:00 eez157 job, so no
-  # dump can be rewritten while this archives it.
-  #
-  # First run inits the repo (doInit default) — the Pi only needs the repo
-  # service (hosts/artificer) and this key installed there.
-  #
-  # Keys (NOT in git; generated once on this host by the deploy runbook):
-  #   /etc/nix/borg-pi_ed25519    private key, .pub pasted into hosts/artificer
-  #   /etc/nix/borg-pi-passphrase repokey passphrase. KEEP AN OUT-OF-BAND COPY
-  #                               (Mac Keychain + offline sheet): without it the
-  #                               Pi repo cannot be opened if warden dies.
-  services.borgbackup.jobs.vaultwarden-pi = {
-    repo = "ssh://borg@192.168.0.204/var/lib/borgbackup/vaultwarden";
-    paths = [ "/var/backup/vaultwarden" ];
-    encryption = {
-      mode = "repokey-blake2";
-      passCommand = "cat /etc/nix/borg-pi-passphrase";
-    };
-    environment = {
-      BORG_RSH = "ssh -i /etc/nix/borg-pi_ed25519 -o StrictHostKeyChecking=yes";
-    };
-    compression = "auto,zstd";
-    startAt = "*-*-* 04:20:00 Asia/Hong_Kong";
-    persistentTimer = true;
-    # The dump is produced here, in the same run, so this archive never carries
-    # a stale snapshot (systemd coalesces the concurrent preHook start).
-    preHook = ''
-      ${config.systemd.package}/bin/systemctl start vaultwarden-dump.service
-    '';
-    prune.keep = {
-      daily = 7;
-      weekly = 4;
-      monthly = 6;
-    };
+  # ================= borg target: second copy of pi's vaultwarden ==============
+  # Now that Vaultwarden lives on pi, warden stores pi's off-box Vaultwarden
+  # snapshot over the tailnet (Tailscale SSH is disabled so sshd/forced-command
+  # authorizedKeys work cleanly over 100.68.142.0).
+  services.borgbackup.repos.vaultwarden = {
+    path = "/var/lib/borgbackup/vaultwarden";
+    authorizedKeys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEGCE/ZBhRcSE+HnDdd3GbfFNZtkS9kve8Czesf9ZssW pi-borg-warden"
+    ];
+    quota = "10G";
   };
 }

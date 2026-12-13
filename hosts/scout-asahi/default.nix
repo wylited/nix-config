@@ -9,6 +9,8 @@
   imports = [
     ./hardware-configuration.nix
     ../../modules/git.nix       # system git identity (/etc/gitconfig) — commits link to wylited
+    ../../modules/ssh-fleet.nix # canonical wylited SSH key + fleet host keys
+    ../../modules/dev-env.nix   # shared dev CLI tools + fish/zoxide/direnv
   ];
 
   boot.loader.systemd-boot.enable = true;   # TODO: replace with apple-silicon boot chain
@@ -37,7 +39,6 @@
     extraGroups = [ "wheel" "networkmanager" ];
     shell = pkgs.fish;
   };
-  programs.fish.enable = true;
 
   # Role (plan 03): native aarch64-linux builder for rpi5 images:
   #   nix.buildMachines / serve as builder target for scout-darwin

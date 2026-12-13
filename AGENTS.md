@@ -16,15 +16,12 @@ email is the only one GitHub links to the `wylited` account.
 ## Deploy runbook
 
 - **warden**: run `config/scripts/fleet-deploy.sh warden` from the Mac after
-  committing and pushing to `origin/main`. Never push from warden, rebase there,
-  or run `git reset --hard` in `/home/wyli/Repos/nix-config`.
-- **scout-darwin (Mac)**: apply from this flake (`darwin-rebuild switch --flake ~/research/homelab/config#scout-darwin` or `darwin-update`).
-- **artificer (pi)**: online on LAN (`ssh pi-lan`) and tailnet (`ssh pi`).
-  Sync and switch from the Mac:
-  ```sh
-  rsync -a --delete --exclude .git ~/research/homelab/config/ pi:homelab/nix-config/
-  ssh pi '/run/wrappers/bin/sudo nixos-rebuild switch --flake ~/homelab/nix-config#artificer-nixos'
-  ```
+  committing and pushing to `origin/main`. Never push from warden or pi, rebase
+  there, or run `git reset --hard` in `/home/wyli/Repos/nix-config`.
+- **artificer (pi)**: run `config/scripts/fleet-deploy.sh pi` from the Mac after
+  committing and pushing to `origin/main`.
+- **scout-darwin (Mac)**: run `config/scripts/fleet-deploy.sh scout-darwin` (or
+  `darwin-update` / `config/scripts/fleet-deploy.sh all` for the whole fleet).
 - **Remote builder gotcha (`warden`)**: for new `fetchurl` derivations that fail on
   `ssh.ecemaker.space`, pass `--option builders '' --option max-jobs 4`.
 - **Pure eval check before push**: check the exit code (`echo $?`), never pipe
@@ -37,15 +34,18 @@ email is the only one GitHub links to the `wylited` account.
 - **Docs**: fleet docs live outside this repo in `~/research/homelab/`
   (`README.md`, `OPERATIONS.md`, `ARCHITECTURE.md`, `PLAN.md`).
 - **Host-side secrets (never in git or nix store)**:
-  - warden `/etc/nix/`: `warden-passwd`, `acme-desec-env`, `anki-passwd`,
-    `attic-token.txt`, `ai-env`, `ecemaker_build_ed25519`, `netrc`
-  - warden `/var/lib/sure/sure.env`
+- `warden` `/etc/nix/`: `warden-passwd`, `acme-desec-env`, `attic-token.txt`,
+  `ai-env`, `ecemaker_build_ed25519`, `netrc`, `borg-eez157_ed25519`, `borg-passphrase`
+- `warden` `/var/lib/sure/sure.env`
+- `pi` `/etc/nix/`: `acme-desec-env`, `anki-passwd`, `borg-eez157_ed25519`,
+  `borg-passphrase`, `borg-warden_ed25519`, `borg-warden-passphrase`
 
 ## Fleet hardening baseline
 
 - `modules/hardening.nix` sets key-only `sshd` (`PasswordAuthentication = false`,
-  `KbdInteractiveAuthentication = false`, `PermitRootLogin = "prohibit-password"`)
+  `KbdInteractiveAuthentication = false`, `PermitRootLogin = "no"`)
   and journald size caps.
 - `security.sudo.wheelNeedsPassword = false` is intentional on headless NixOS hosts.
-- `tailscale0` is a trusted interface; Tailscale SSH stays enabled while building
-  (key auth via `~/.ssh/wyli` works over both LAN and tailnet).
+- `tailscale0` is a trusted interface (in `modules/ingress.nix`); Tailscale SSH
+  is disabled across the fleet — plain `sshd` + `modules/ssh-fleet.nix`
+  (`wylited` key + pinned `knownHosts`) handles all SSH and Borg traffic.

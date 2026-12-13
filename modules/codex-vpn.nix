@@ -70,7 +70,7 @@ in
         "HOME=/home/wyli"
         "PATH=/run/current-system/sw/bin:/home/wyli/.nix-profile/bin:/usr/bin:/bin"
       ];
-      ExecStart = "${pkgs.bun}/bin/bunx t3@latest serve --host 0.0.0.0 --port 3773";
+      ExecStart = "${pkgs.bun}/bin/bunx t3@nightly serve --host 0.0.0.0 --port 3773";
       Restart = "on-failure";
       RestartSec = "5s";
     };
