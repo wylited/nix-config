@@ -70,6 +70,18 @@ in
   fonts.fontconfig.enable = true;
   fonts.packages = with pkgs; [ liberation_ttf noto-fonts-color-emoji ];
 
+  # T3 runs as a headless service, so logind cannot ask an interactive
+  # desktop agent before blocking sleep during an active turn.
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (subject.user === "wyli" &&
+          (action.id === "org.freedesktop.login1.inhibit-block-sleep" ||
+           action.id === "org.freedesktop.login1.inhibit-block-idle")) {
+        return polkit.Result.YES;
+      }
+    });
+  '';
+
   systemd.services.t3server = {
     description = "T3 Code server (t3server)";
     after = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
