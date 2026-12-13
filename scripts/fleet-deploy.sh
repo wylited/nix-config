@@ -132,13 +132,26 @@ echo "  local main   $LOCAL_MAIN"
 echo "  origin/main  $ORIGIN_MAIN"
 
 if [ "$LOCAL_MAIN" != "$ORIGIN_MAIN" ]; then
-  if [ "$MODE" = check ]; then
-    note_drift "local main ($LOCAL_MAIN) != origin/main ($ORIGIN_MAIN)"
+  # The checkout running this script may simply be behind origin/main (e.g. a
+  # commit pushed from the Mac, deployed from warden). A strict ancestor is a
+  # clean fast-forward — the same thing every host does — so take it. Anything
+  # else (unpushed local commits, divergence) is still a human decision.
+  if git merge-base --is-ancestor "$LOCAL_MAIN" "$ORIGIN_MAIN" 2>/dev/null; then
+    if [ "$MODE" = check ]; then
+      note_drift "local main ($LOCAL_MAIN) is behind origin/main ($ORIGIN_MAIN)"
+    else
+      step "local preflight: fast-forward this checkout"
+      git merge --ff-only origin/main >/dev/null 2>&1 \
+        || die "could not fast-forward this checkout to origin/main"
+      LOCAL_MAIN=$(git rev-parse main)
+      ok "local main == origin/main ($LOCAL_MAIN)"
+    fi
+  elif [ "$MODE" = check ]; then
+    note_drift "local main ($LOCAL_MAIN) diverges from origin/main ($ORIGIN_MAIN)"
   else
-    die "local main is not origin/main (diverged or behind). Refusing to deploy stale/unpublished code.
+    die "local main has commits that are not origin/main (unpublished or diverged). Push first.
        local  $LOCAL_MAIN
-       origin $ORIGIN_MAIN
-     Rebase/merge is a human decision: run 'git pull --ff-only origin main' (or push) first."
+       origin $ORIGIN_MAIN"
   fi
 else
   ok "local main == origin/main"
