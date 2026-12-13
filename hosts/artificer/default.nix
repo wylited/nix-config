@@ -117,6 +117,10 @@
 
   services.calino.enable = true;
   services.vaultwarden-bootstrap.enable = true;
+  # Static HTML/JS/CSS only (zero binaries); substitute the Hydra-cached
+  # x86_64-linux build instead of OOM-ing webpack on the 8 GB Pi.
+  services.vaultwarden.webVaultPackage =
+    inputs.nixpkgs.legacyPackages.x86_64-linux.vaultwarden-webvault;
 
   services.anki-sync-server = {
     enable = true;
