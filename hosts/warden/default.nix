@@ -65,7 +65,7 @@ in
     # A stable LAN/tailnet route during the SSH-server handover. Native T3
     # clients may use HTTP on a private network. Browsers use HTTPS above.
     "http://:3775".extraConfig = ''
-      @not_private not remote_ip 100.64.0.0/10 192.168.0.0/24 127.0.0.1/32 ::1/128
+      @not_private not remote_ip 100.64.0.0/10 192.168.0.0/24 fc00::/7 fe80::/10 127.0.0.1/32 ::1/128
       respond @not_private 404
       reverse_proxy 127.0.0.1:3773
     '';
