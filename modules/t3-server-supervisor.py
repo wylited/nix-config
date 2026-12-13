@@ -11,13 +11,11 @@ import time
 base = Path.home() / ".t3"
 runtime = base / "userdata/server-runtime.json"
 idle_since = None
-version = None
 announced = False
 
 while runtime.exists():
     try:
         state = json.loads(runtime.read_text())
-        version = state.get("serverVersion")
         pid = int(state["pid"])
         command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
         if b"serve" not in command or str(base).encode() not in command:
@@ -55,10 +53,8 @@ while runtime.exists():
         print(f"Waiting for a readable T3 state: {type(error).__name__}", flush=True)
     time.sleep(5)
 
-# Stay on the same nightly as the connected Desktop during the handover.
-# A later Desktop SSH update records the next version in server-runtime.json.
-executable = base / "runtime/versions" / str(version) / "t3"
-if not executable.is_file():
-    executable = Path(sys.argv[1])
+# The package manager chooses the installed nightly. Reusing a version from
+# an old runtime file would silently undo an intentional CLI upgrade.
+executable = Path(sys.argv[1])
 os.execv(str(executable), [str(executable), "serve", "--mode", "web", "--host", "0.0.0.0",
                          "--port", "3773", "--base-dir", str(base), "--no-browser"])

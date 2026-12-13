@@ -84,6 +84,9 @@ in
 
   systemd.services.t3server = {
     description = "T3 Code server (t3server)";
+    # A routine Nix switch should not interrupt agents. Restart explicitly
+    # after installing a nightly or changing the server launch settings.
+    restartIfChanged = false;
     after = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
     wants = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
     wantedBy = [ "multi-user.target" ];
