@@ -87,8 +87,8 @@ in
     # A routine Nix switch should not interrupt agents. Restart explicitly
     # after installing a nightly or changing the server launch settings.
     restartIfChanged = false;
-    after = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
-    wants = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
+    after = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" "user@1000.service" ];
+    wants = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" "user@1000.service" ];
     wantedBy = [ "multi-user.target" ];
     # Never spin forever on a permanent failure (ownership conflict, bad config).
     startLimitIntervalSec = 300;
@@ -100,6 +100,12 @@ in
       WorkingDirectory = "/home/wyli";
       Environment = [
         "HOME=/home/wyli"
+        # Service-spawned agent shells get no session bus or runtime dir from
+        # pam_systemd, so point them at the lingering user runtime dir. The
+        # per-user ssh-agent lives there (modules/ssh-agent.nix), which lets
+        # agents (git-over-ssh, fleet-deploy) reuse keys without re-reading them.
+        "XDG_RUNTIME_DIR=/run/user/1000"
+        "SSH_AUTH_SOCK=/run/user/1000/ssh-agent"
         # ~/.local/bin first: pi is the ONLY agent binary there (user-managed
         # npm install, `pi update self`; all state in ~/.pi/agent). Nix installs
         # no pi, so there is no second copy to shadow it. Agents T3 spawns
