@@ -46,6 +46,29 @@ in
     "immich.ts.wyli.tech" = 2283;
   };
   services.caddy.virtualHosts = {
+    "https://t3.ts.wyli.tech" = {
+      useACMEHost = "ts.wyli.tech";
+      extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
+        reverse_proxy 127.0.0.1:3773
+      '';
+    };
+    "https://t3-scout.ts.wyli.tech" = {
+      useACMEHost = "ts.wyli.tech";
+      extraConfig = ''
+        @not_tailnet not remote_ip 100.64.0.0/10 127.0.0.1/32 ::1/128
+        respond @not_tailnet 404
+        reverse_proxy 100.88.49.92:3773
+      '';
+    };
+    # A stable LAN/tailnet route during the SSH-server handover. Native T3
+    # clients may use HTTP on a private network. Browsers use HTTPS above.
+    "http://:3775".extraConfig = ''
+      @not_private not remote_ip 100.64.0.0/10 192.168.0.0/24 127.0.0.1/32 ::1/128
+      respond @not_private 404
+      reverse_proxy 127.0.0.1:3773
+    '';
     # sure.ts.wyli.tech: single-user instance (wyli only). The registration
     # surface is closed at the edge — sign-up and the password/confirmation/
     # unlock flows (dead weight: no SMTP) get a bare 404; only sign-in, the
@@ -95,10 +118,16 @@ in
 
   networking.hostName = "warden-nixos";   # matches the tailnet node name (renamed from warden-arch, user pref 2026-11-16)
   networking.networkmanager.enable = true;
+  services.avahi = {
+    enable = true;
+    openFirewall = true;
+    nssmdns4 = true;
+  };
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];          # tailnet traffic unfiltered
     allowedTCPPorts = [ 22 ];                      # ssh (caddy :443 & immich :2283 open in their modules)
+    interfaces.enp4s0f3u1.allowedTCPPorts = [ 3773 3775 ];
     # immich-server opens a second HTTP listener on 0.0.0.0:<ephemeral>
     # (404s everything, appears in no config). It moved 38413 -> 34289 in
     # immich 3.4.1, so list both and re-check after every upgrade. ts-input

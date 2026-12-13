@@ -24,6 +24,7 @@ let
       fi
       ${config.systemd.package}/bin/systemctl show borgbackup-job-${name}.service --property=ActiveState --property=Result --value | tr '\n' ' '
       echo
+      if ${config.systemd.package}/bin/systemctl is-failed --quiet borgbackup-job-${name}.service; then result=1; fi
     '') jobs)}
     exit "$result"
   '';
@@ -36,6 +37,8 @@ in
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       serviceConfig = {
+        Type = "oneshot";
+        TimeoutStartSec = "infinity";
         ReadWritePaths = [ stateDir ];
         ExecStartPost = pkgs.writeShellScript "record-backup-${name}" ''
           umask 022

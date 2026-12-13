@@ -211,9 +211,13 @@
 
   systemd.tmpfiles.rules = [ "d /var/backup/anki 0700 root root -" ];
   systemd.services.anki-backup = {
-    description = "Anki SQLite online snapshots and media for Borg";
+    description = "Consistent Anki database and media snapshot for Borg";
     serviceConfig = { Type = "oneshot"; UMask = "0077"; };
     script = ''
+      # Anki holds media.db with exclusive locking, so take the short copy
+      # while the sync server is stopped. Always bring it back on failure.
+      ${config.systemd.package}/bin/systemctl stop anki-sync-server.service
+      trap '${config.systemd.package}/bin/systemctl start anki-sync-server.service' EXIT
       ${pkgs.python3}/bin/python3 ${../../modules/sqlite-snapshot.py} tree \
         /var/lib/private/anki-sync-server /var/backup/anki
     '';

@@ -37,13 +37,13 @@ jobs:
         run: |
           vhosts=$(nix eval --json .#nixosConfigurations.warden.config.services.caddy.virtualHosts --apply builtins.attrNames)
           echo "evaluated vhosts: $vhosts"
-          for expected in immich.ts.wyli.tech sure.ts.wyli.tech mail.ts.wyli.tech; do
+          for expected in immich.ts.wyli.tech sure.ts.wyli.tech mail.ts.wyli.tech t3.ts.wyli.tech t3-scout.ts.wyli.tech; do
             echo "$vhosts" | grep -qE "\"(https://)?$expected\"" || {
               echo "::error::missing expected caddy vhost $expected"
               exit 1
             }
           done
-          for retired in dav.ts.wyli.tech cal.ts.wyli.tech anki.ts.wyli.tech vault.ts.wyli.tech t3.ts.wyli.tech ds.ts.wyli.tech dash.ts.wyli.tech; do
+          for retired in dav.ts.wyli.tech cal.ts.wyli.tech anki.ts.wyli.tech vault.ts.wyli.tech ds.ts.wyli.tech dash.ts.wyli.tech; do
             if echo "$vhosts" | grep -q "$retired"; then
               echo "::error::retired caddy vhost $retired still present on warden"
               exit 1

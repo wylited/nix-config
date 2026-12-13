@@ -7,24 +7,10 @@
 { pkgs, ... }:
 
 let
-  # t3server keeps its OWN T3 home (.t3-web) and port (3774): T3 Desktop's
-  # "SSH linked environment" spawns `t3 serve --base-dir ~/.t3` on :3773 here,
-  # and two servers cannot own the same userdata dir (ServerAlreadyRunningError,
-  # exit 78/CONFIG). The web UI reaches its backend through Tailscale Serve
-  # (native HTTPS + correct WS Origin), not the Caddy vhost.
-  #
-  # Serve port MUST be 8443, not 443: tailscaled intercepts :443 on the tailnet
-  # interface for "serve", which would swallow every *.ts.wyli.tech request
-  # before caddy sees it (browser gets a TLS alert, caddy logs nothing).
+  # Desktop SSH and web/mobile access use ONE environment and history. An
+  # existing SSH server is handed over only when every turn has finished.
   t3serverRun = pkgs.writeShellScriptBin "t3server-run" ''
-    args=(serve --mode web --host 127.0.0.1 --port 3774 \
-      --base-dir /home/wyli/.t3-web --tailscale-serve --tailscale-serve-port 8443 --no-browser)
-    # Prefer the pre-installed CLI: `bunx t3@nightly` re-resolves npm on every
-    # start, which a crash loop turns into registry hammering.
-    if [ -x /home/wyli/.bun/bin/t3 ]; then
-      exec /home/wyli/.bun/bin/t3 "''${args[@]}"
-    fi
-    exec ${pkgs.bun}/bin/bunx t3@nightly "''${args[@]}"
+    exec ${pkgs.python3}/bin/python3 ${./t3-server-supervisor.py} /home/wyli/.bun/bin/t3
   '';
 
   tailscale-codex = pkgs.writeShellScriptBin "tailscale-codex" ''
@@ -70,6 +56,7 @@ in
   environment.systemPackages = [
     codex-vpn
     tailscale-codex
+    pkgs.qrencode
   ];
 
   # Allow prebuilt dynamically linked binaries (t3server / T3 SSH runtime) to run on NixOS.
@@ -77,8 +64,8 @@ in
 
   systemd.services.t3server = {
     description = "T3 Code server (t3server)";
-    after = [ "network-online.target" "tailscaled-codex.service" ];
-    wants = [ "network-online.target" "tailscaled-codex.service" ];
+    after = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
+    wants = [ "network-online.target" "tailscaled.service" "tailscaled-codex.service" ];
     wantedBy = [ "multi-user.target" ];
     # Never spin forever on a permanent failure (ownership conflict, bad config).
     startLimitIntervalSec = 300;

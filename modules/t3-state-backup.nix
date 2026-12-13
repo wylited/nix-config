@@ -27,8 +27,8 @@
     path = [ pkgs.openssh pkgs.rsync ];
     serviceConfig = { Type = "oneshot"; UMask = "0077"; TimeoutStartSec = "10min"; };
     script = ''
-      export RSYNC_RSH="ssh -i /home/wyli/.ssh/warden_fleet_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
-      ssh -i /home/wyli/.ssh/warden_fleet_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 scout-darwin \
+      export RSYNC_RSH="ssh -l wyli -i /home/wyli/.ssh/warden_fleet_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+      ssh -l wyli -i /home/wyli/.ssh/warden_fleet_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 scout-darwin \
         'python3 ~/research/homelab/config/modules/sqlite-snapshot.py file ~/.t3/userdata/statev2.sqlite ~/.t3/backup/statev2.sqlite'
       rsync -a --delete --exclude='/logs/' --exclude='/server-browser/' \
         --exclude='*.sqlite*' --exclude='/server-runtime.json' --exclude='/provider-processes/' \
