@@ -15,13 +15,26 @@ email is the only one GitHub links to the `wylited` account.
 
 ## Deploy runbook
 
-- **warden**: run `config/scripts/fleet-deploy.sh warden` from the Mac after
-  committing and pushing to `origin/main`. Never push from warden or pi, rebase
-  there, or run `git reset --hard` in `/home/wyli/Repos/nix-config`.
-- **artificer (pi)**: run `config/scripts/fleet-deploy.sh pi` from the Mac after
-  committing and pushing to `origin/main`.
-- **scout-darwin (Mac)**: run `config/scripts/fleet-deploy.sh scout-darwin` (or
-  `darwin-update` / `config/scripts/fleet-deploy.sh all` for the whole fleet).
+**Canonical control box: `warden`.** The whole project (this repo plus the
+fleet docs) lives at `/home/wyli/research/homelab/` on warden, and
+`/home/wyli/Repos/nix-config` is a symlink to `research/homelab/config` so older
+paths keep working. Deploys may also run from the Mac; both origins are supported.
+
+- **warden**: `config/scripts/fleet-deploy.sh warden` — from warden itself (runs
+  the steps locally) or from the Mac (ssh).
+- **artificer (pi)**: `config/scripts/fleet-deploy.sh pi` from warden or the Mac;
+  pi's own checkout is `/home/wyli/Repos/nix-config` and is only ever
+  fast-forwarded.
+- **scout-darwin (Mac)**: `config/scripts/fleet-deploy.sh scout-darwin` (or
+  `darwin-update`). A tty-less shell needs a `sudo` shim (see
+  `SUDO_ASKPASS`); `fleet-deploy.sh all` runs the whole fleet from one origin.
+- Commits and pushes may come from **warden or the Mac** (identity comes from
+  `modules/git.nix`). Never `git reset --hard`, never rebase — hosts only take
+  `git merge --ff-only origin/main`.
+- **Self-deploy caveat (warden)**: activating warden from a session that runs
+  *inside* warden (e.g. the T3 web plane on `:8443`) restarts units that can kill
+  that session mid-switch. Prefer `tmux`/`ssh` on warden, or accept that the
+  post-check may not report; the generation still finishes.
 - **Remote builder gotcha (`warden`)**: for new `fetchurl` derivations that fail on
   `ssh.ecemaker.space`, pass `--option builders '' --option max-jobs 4`.
 - **Pure eval check before push**: check the exit code (`echo $?`), never pipe
@@ -31,8 +44,9 @@ email is the only one GitHub links to the `wylited` account.
   ```
   CI (`.github/workflows/ci.yml`) evaluates `artificer-nixos`, `scout-darwin`,
   `warden` (plus caddy vhost assertions), `scout-asahi`, and `nix flake check --no-build`.
-- **Docs**: fleet docs live outside this repo in `~/research/homelab/`
-  (`README.md`, `OPERATIONS.md`, `ARCHITECTURE.md`, `PLAN.md`).
+- **Docs**: fleet docs live outside this repo but next to it, in
+  `~/research/homelab/` (`README.md`, `OPERATIONS.md`, `ARCHITECTURE.md`,
+  `PLAN.md`); on warden that is the same tree the repo lives in.
 - **Host-side secrets (never in git or nix store)**:
 - `warden` `/etc/nix/`: `warden-passwd`, `acme-desec-env`, `attic-token.txt`,
   `ai-env`, `ecemaker_build_ed25519`, `netrc`, `borg-eez157_ed25519`, `borg-passphrase`

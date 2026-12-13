@@ -74,12 +74,14 @@ case "$HOST" in
     HOST_LABEL="warden"
     FLAKE_ATTR="warden"
     DEFAULT_SSH="warden"
+    TARGET_HOSTNAME="warden-nixos"
     ;;
   pi|artificer|artificer-nixos)
     HOST_KIND="nixos"
     HOST_LABEL="pi"
     FLAKE_ATTR="artificer-nixos"
     DEFAULT_SSH="pi"
+    TARGET_HOSTNAME="artificer-nixos"
     ;;
   scout-darwin|mac)
     HOST_KIND="darwin"
@@ -261,15 +263,39 @@ fi
 
 # ---------------------------------------------------------------------------
 # Remote NixOS host flow (warden, pi)
+#
+# Two origins are supported: the Mac (ssh into the target) and the target
+# host itself (warden is the canonical control box). When the target is this
+# machine, the same steps run locally instead of ssh'ing back into ourselves —
+# the checkout that runs the script is then the source of truth, so the repo
+# is never fast-forwarded underneath a running script.
 # ---------------------------------------------------------------------------
-REMOTE_REPO=/home/wyli/Repos/nix-config
+LOCAL_HOST_NAME=$(uname -n | cut -d. -f1)
+if [ "$LOCAL_HOST_NAME" = "$TARGET_HOSTNAME" ]; then
+  RUN_MODE=local
+  REMOTE_REPO="$REPO_ROOT"
+  SSH_TARGET=""
+else
+  RUN_MODE=ssh
+  # warden reaches its canonical checkout through Repos/nix-config (a symlink
+  # to research/homelab/config); pi keeps a plain checkout there.
+  REMOTE_REPO=/home/wyli/Repos/nix-config
+  SSH_TARGET=${FLEET_SSH_TARGET:-$DEFAULT_SSH}
+fi
 FLAKE_BASE="path:$REMOTE_REPO"
 FLAKE_REF="$FLAKE_BASE#$FLAKE_ATTR"
 EVAL_ATTR="$EVAL_CONFIG_ATTR.config.system.build.toplevel.outPath"
-SSH_TARGET=${FLEET_SSH_TARGET:-$DEFAULT_SSH}
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$SSH_TARGET")
 
-remote() { "${SSH[@]}" bash -s; }
+if [ "$RUN_MODE" = local ]; then
+  HOW="this host"
+  remote() { bash -s; }
+else
+  HOW="ssh $SSH_TARGET"
+  SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$SSH_TARGET")
+  remote() { "${SSH[@]}" bash -s; }
+fi
+
+echo "  origin   $HOW ($REMOTE_REPO)"
 
 remote_out() {
   local err="$TMPDIR_DEPLOY/remote.err"
@@ -406,7 +432,7 @@ fi
 
 if [ "$MODE" = dry-run ]; then
   step "dry-run: skipping activation"
-  echo "  would run: ssh $SSH_TARGET 'sudo -n nixos-rebuild switch --flake $FLAKE_REF'"
+  echo "  would run: $HOW 'sudo -n nixos-rebuild switch --flake $FLAKE_REF'"
   exit 0
 fi
 
@@ -422,7 +448,7 @@ if [ "$SWITCH_RC" -ne 0 ]; then
   if [ "$SWITCH_RC" -ne 255 ]; then
     printf '\n' >&2
     echo "  switch failed (exit $SWITCH_RC); the previous generation is still booted." >&2
-    echo "  rollback: ssh $SSH_TARGET 'sudo nixos-rebuild switch --rollback'" >&2
+    echo "  rollback: $HOW 'sudo nixos-rebuild switch --rollback'" >&2
     exit 1
   fi
   echo "  ssh closed during activation; waiting for the new generation..."
@@ -442,7 +468,7 @@ EOF
   done
   if [ "$SWITCH_OK" -ne 1 ]; then
     echo "  activation did not reach $EXPECTED within 180s" >&2
-    echo "  rollback: ssh $SSH_TARGET 'sudo nixos-rebuild switch --rollback'" >&2
+    echo "  rollback: $HOW 'sudo nixos-rebuild switch --rollback'" >&2
     exit 1
   fi
   ok "activation completed after reconnect"
@@ -460,9 +486,9 @@ if [ "$AFTER" = "$EXPECTED" ]; then
   ok "running system matches the evaluated toplevel"
 else
   echo "  MISMATCH: expected $EXPECTED" >&2
-  echo "  rollback: ssh $SSH_TARGET 'sudo nixos-rebuild switch --rollback'" >&2
+  echo "  rollback: $HOW 'sudo nixos-rebuild switch --rollback'" >&2
   exit 1
 fi
 
 step "done"
-echo "  rollback (if ever needed): ssh $SSH_TARGET 'sudo nixos-rebuild switch --rollback'"
+echo "  rollback (if ever needed): $HOW 'sudo nixos-rebuild switch --rollback'"
