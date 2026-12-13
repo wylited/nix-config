@@ -382,6 +382,7 @@ in
         "/home/wyli/.t3/runtime"
         "/home/wyli/.npm"
         "/home/wyli/gpu-evidence-*"
+        "/home/wyli/research/homelab/infra/gcp-ranger/.terraform"  # 125M provider cache, `terraform init` regenerates it
         "*/node_modules"
         "*/target"
         "*/result"
