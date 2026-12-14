@@ -35,6 +35,7 @@ in
     ../../modules/ssh-agent.nix # persistent per-user ssh-agent (linger + systemd user unit)
     ../../modules/server-power.nix # never sleep / lid-safe, AC+battery breadcrumbs
     ../../modules/warden-power.nix # quiet profile, EPP/min-freq, radios off, SMU envelope
+    ../../modules/resilience.nix  # panic=reboot, TCO watchdog, restart without limit, net recovery, heartbeat
     ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
     ../../modules/backup-status.nix
     ../../modules/t3-state-backup.nix
