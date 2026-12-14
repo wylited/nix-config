@@ -34,7 +34,7 @@ in
     ../../modules/dev-env.nix   # shared dev CLI tools + fish/zoxide/direnv
     ../../modules/ssh-agent.nix # persistent per-user ssh-agent (linger + systemd user unit)
     ../../modules/server-power.nix # never sleep / lid-safe, AC+battery breadcrumbs
-    ../../modules/ryzen-power.nix # AMD SMU power/current envelope (no CO: firmware-locked)
+    ../../modules/warden-power.nix # quiet profile, EPP/min-freq, radios off, SMU envelope
     ../../modules/codex-vpn.nix # isolated userspace tailscaled + codex-vpn wrapper
     ../../modules/backup-status.nix
     ../../modules/t3-state-backup.nix
