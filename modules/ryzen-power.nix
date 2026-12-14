@@ -25,6 +25,7 @@ let
   applyLimits = pkgs.writeShellScript "ryzen-power-apply" ''
     set -u
     ryz=${pkgs.ryzenadj}/bin/ryzenadj
+    awk=${pkgs.gawk}/bin/awk
 
     if ! out=$("$ryz" \
         --stapm-limit=30000 \
@@ -39,7 +40,7 @@ let
 
     # One journal line per apply: the limits the SMU actually holds afterwards.
     "$ryz" -i 2>/dev/null \
-      | awk -F'|' 'NF > 2 && $2 ~ /LIMIT/ {
+      | "$awk" -F'|' 'NF > 2 && $2 ~ /LIMIT/ {
           gsub(/ +/, " ", $2); gsub(/ +/, " ", $3);
           printf "%s=%s ", $2, $3
         } END { print "" }'
