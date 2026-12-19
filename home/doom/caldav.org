@@ -30,6 +30,9 @@ calendar they came from.  In =twoway= mode =org-caldav= syncs Org tags ↔ iCal
         ;; Only TODO/DONE are mapped; any other keyword is treated as "not
         ;; started" by the status fixer below instead of raising.
         org-caldav-todo-percent-states '((0 "TODO") (100 "DONE"))
+        ;; Import bands match KashCal (1-3=A, 4-6=B, 7-9=C, 0=none);
+        ;; Export picks last match per letter -> canonical RFC 5545 (A=1, B=5, C=9, none=0).
+        org-caldav-todo-priority '((0 nil) (1 "A") (4 "B") (5 "B") (7 "C") (9 "C"))
         org-caldav-calendars
         (list
          '(:calendar-id "personal"
@@ -79,9 +82,80 @@ the Org entry."
         (while (re-search-forward "^COMPLETED:[^\r\n]*\r?\n" nil t)
           (replace-match ""))))))
 
+(defvar +org-caldav--last-todo-alist nil
+  "Parsed VTODO alist for the current CalDAV->Org update.")
+
 (defun +org-caldav-drop-completed (eventdata)
-  "Remove COMPLETED date/time from EVENTDATA before it becomes a CLOSED stamp."
-  (assq-delete-all 'completed-d (assq-delete-all 'completed-t eventdata)))
+  "Remove COMPLETED date/time from EVENTDATA before it becomes a CLOSED stamp,
+and remember the VTODO alist so `+org-caldav-sync-todo-priority-on-update' can
+sync priority on existing VTODO updates."
+  (let ((cleaned (assq-delete-all 'completed-d (assq-delete-all 'completed-t eventdata))))
+    (setq +org-caldav--last-todo-alist cleaned)
+    cleaned))
+
+(defun +org-caldav-sync-todo-priority-on-update (&rest _)
+  "Work around upstream org-caldav bug where VTODO updates skip priority sync.
+`org-caldav-update-events-in-org' uses `(if (not is-todo) <priority> <todo>)',
+so existing VTODOs never update or clear their Org priority cookie.  Runs on
+`org-caldav--todo-percent-to-state' right before `org-todo' and the MD5 snapshot."
+  (when (and +org-caldav--last-todo-alist
+             (derived-mode-p 'org-mode)
+             (org-at-heading-p))
+    (let* ((raw-prio (cdr (assq 'priority +org-caldav--last-todo-alist)))
+           (nprio (string-to-number (or raw-prio "0")))
+           (vprio nil))
+      (dolist (p org-caldav-todo-priority)
+        (when (>= nprio (car p))
+          (setq vprio (cadr p))))
+      (save-excursion
+        (if vprio
+            (org-priority (string-to-char vprio))
+          (when (nth 3 (org-heading-components))
+            (org-priority 'remove)))))
+    (setq +org-caldav--last-todo-alist nil)))
+
+(defun +org-caldav-suppress-priority-advice-on-insert (fn &rest args)
+  "Keep `+org-caldav-sync-todo-priority-on-update' inactive during fresh inserts."
+  (let ((+org-caldav--last-todo-alist nil))
+    (apply fn args)))
+
+(defun +org-caldav-clear-todo-alist-a (fn &rest args)
+  "Ensure `+org-caldav--last-todo-alist' never leaks across sync runs."
+  (unwind-protect
+      (apply fn args)
+    (setq +org-caldav--last-todo-alist nil)))
+
+(defun +org-caldav-refresh-dashboard (&rest _)
+  "Invalidate and redraw the Doom dashboard after CalDAV sync."
+  (when (boundp '+dashboard-agenda-cache)
+    (setq +dashboard-agenda-cache nil))
+  (when (fboundp '+dashboard-agenda--refresh)
+    (+dashboard-agenda--refresh)))
+
+(defcustom +org-caldav-request-timeout 15
+  "Seconds before a single CalDAV HTTP request times out instead of wedging Emacs."
+  :type 'integer)
+
+(defun +org-caldav-prefer-ipv4 (fn &rest args)
+  "Force IPv4 for *.ts.wyli.tech so macOS DNS64 (64:ff9b::) never blackholes Tailscale."
+  (let ((host (plist-get args :host)))
+    (when (and (stringp host)
+               (string-suffix-p ".ts.wyli.tech" host)
+               (null (plist-get args :family)))
+      (setq args (plist-put (copy-sequence args) :family 'ipv4)))
+    (apply fn args)))
+
+(defun +org-caldav-url-retrieve-with-timeout
+    (fn url &optional request-method request-data extra-headers)
+  "Run `org-caldav--url-retrieve-synchronously-intern' with a bounded timeout."
+  (if (org-caldav-use-oauth2)
+      (funcall fn url request-method request-data extra-headers)
+    (let ((url-request-method request-method)
+          (url-request-data request-data)
+          (url-request-extra-headers extra-headers))
+      (or (url-retrieve-synchronously url t nil +org-caldav-request-timeout)
+          (error "org-caldav: timed out after %ds contacting %s"
+                 +org-caldav-request-timeout url)))))
 
 (defun +org-caldav-check-dav-relaxed (fn url)
   "Don't abort when the OPTIONS DAV probe fails.
@@ -244,6 +318,10 @@ PROPFIND that follows is the real capability check."
               :override #'+org-caldav-fix-todo-status)
   (advice-add 'org-caldav-convert-event-or-todo--todo
               :filter-return #'+org-caldav-drop-completed)
+  (advice-add 'make-network-process
+              :around #'+org-caldav-prefer-ipv4)
+  (advice-add 'org-caldav--url-retrieve-synchronously-intern
+              :around #'+org-caldav-url-retrieve-with-timeout)
   (advice-add 'org-caldav-check-dav
               :around #'+org-caldav-check-dav-relaxed)
   (advice-add 'org-caldav-convert-to-org-time
@@ -253,7 +331,14 @@ PROPFIND that follows is the real capability check."
   (advice-add 'org-caldav-prepare-scheduled-deadline-timestamps
               :override #'+org-caldav-fix-scheduled-deadline)
   (advice-add 'org-caldav-sync :around #'+org-caldav-serialize-sync)
-  (advice-add 'org-caldav-sync :after #'+org-calendar-sort-files))
+  (advice-add 'org-caldav-sync :after #'+org-calendar-sort-files)
+  (advice-add 'org-caldav-sync :after #'+org-caldav-refresh-dashboard '((depth . 10)))
+  (advice-add 'org-caldav--todo-percent-to-state
+              :after #'+org-caldav-sync-todo-priority-on-update)
+  (advice-add 'org-caldav-insert-org-event-or-todo
+              :around #'+org-caldav-suppress-priority-advice-on-insert)
+  (advice-add 'org-caldav-update-events-in-org
+              :around #'+org-caldav-clear-todo-alist-a))
 
 ;; Load eagerly so the idle sync timer exists from startup.
 (require 'org-caldav)

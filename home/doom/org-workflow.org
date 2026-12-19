@@ -33,6 +33,24 @@ timestamps when syncing VTODO entries with Radicale and KashCal.
         org-refile-use-outline-path 'file
         org-outline-path-complete-in-steps nil
         org-agenda-span 14
+        org-agenda-start-on-weekday nil
+        org-agenda-show-all-dates nil
+        org-agenda-block-separator ?─
+        org-agenda-breadcrumbs-separator " › "
+        org-agenda-scheduled-leaders '("Sched: " "Sched %2dx: ")
+        org-agenda-deadline-leaders '("Due: " "In %2dd: " "Overdue %2dd: ")
+        org-agenda-time-grid '((daily today require-timed)
+                               (800 1000 1200 1400 1600 1800 2000 2200)
+                               " ┄┄┄┄┄ " "┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄")
+        org-agenda-current-time-string "◀── now ─────────────"
+        org-agenda-prefix-format '((agenda . "  %-10c %?-12t% s")
+                                   (todo   . "  ")
+                                   (tags   . "  %-10c ")
+                                   (search . "  %-10c "))
+        org-agenda-sorting-strategy '((agenda habit-down time-up priority-down category-keep)
+                                      (todo priority-down category-keep)
+                                      (tags priority-down category-keep)
+                                      (search category-keep))
         org-agenda-window-setup 'current-window
         org-deadline-warning-days 7
         org-agenda-skip-deadline-if-done t
@@ -66,7 +84,8 @@ Four calendars stay clean on Radicale and KashCal while Org tags
   :after org-agenda
   :config
   ;; Empty header map so Evil j/k navigation works across group headers.
-  (setq org-super-agenda-header-map (make-sparse-keymap))
+  (setq org-super-agenda-header-map (make-sparse-keymap)
+        org-super-agenda-groups nil)
   (org-super-agenda-mode 1))
 
 (use-package! org-ql
@@ -77,6 +96,29 @@ Four calendars stay clean on Radicale and KashCal while Org tags
       :desc "Org QL search" "Q" #'org-ql-search)
 
 (after! org-agenda
+  (defconst +org-agenda-calendar-colors
+    '(("birthdays" . "#a37acc")
+      ("personal"  . "#399ee6")
+      ("uni"       . "#fa8d3e")
+      ("tasks"     . "#86b300"))
+    "Foreground colors for calendar prefixes in `org-agenda'.")
+
+  (defun +org-agenda-colorize-calendars-h ()
+    "Tint calendar name prefixes in agenda/tags/search lines (foreground only)."
+    (let ((inhibit-read-only t))
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^  \\(birthdays\\|personal\\|uni\\|tasks\\)\\(?: +\\|$\\)" nil t)
+          (let* ((beg (match-beginning 1))
+                 (end (match-end 1))
+                 (name (match-string-no-properties 1))
+                 (color (cdr (assoc name +org-agenda-calendar-colors)))
+                 (atype (get-text-property beg 'org-agenda-type)))
+            (when (and color (not (eq atype 'todo)))
+              (put-text-property beg end 'face (list :foreground color :weight 'normal))))))))
+
+  (add-hook 'org-agenda-finalize-hook #'+org-agenda-colorize-calendars-h)
+
   (let ((event-groups
          '((:name "Overdue" :deadline past :scheduled past)
            (:name "Today" :date today :scheduled today :deadline today)
@@ -87,23 +129,23 @@ Four calendars stay clean on Radicale and KashCal while Org tags
            (:name "Birthdays" :category "birthdays")
            (:name "Upcoming Events" :anything t)))
         (task-groups
-         '((:name "Uni" :tag "uni")
+         '((:name "Priority A" :priority "A")
+           (:name "Next" :todo "NEXT")
+           (:name "Waiting" :todo "WAIT")
+           (:name "Uni" :tag "uni")
            (:name "USThing" :tag "usthing")
            (:name "Homelab" :tag "homelab")
            (:name "Admin" :tag "admin")
-           (:name "Other Open Tasks" :anything t))))
+           (:name "Open Tasks" :anything t))))
     (setq org-agenda-custom-commands
-          `(("d" "Daily & upcoming dashboard"
+          `(("n" "Agenda & tasks"
              ((agenda ""
                       ((org-agenda-span 14)
                        (org-agenda-start-day "0d")
-                       (org-agenda-overriding-header "Schedule · next 14 days")
-                       (org-super-agenda-groups ',event-groups)))
-              (todo "NEXT|TODO|WAIT"
-                    ((org-agenda-overriding-header "Open tasks (no date)")
-                     (org-agenda-skip-function
-                      '(org-agenda-skip-entry-if 'scheduled 'deadline))
-                     (org-super-agenda-groups ',task-groups)))))
+                       (org-agenda-overriding-header "Schedule · next 14 days")))
+              (alltodo ""
+                       ((org-agenda-overriding-header "Tasks")
+                        (org-super-agenda-groups ',task-groups)))))
             ("u" "Upcoming (30 days)"
              ((agenda ""
                       ((org-agenda-span 30)
@@ -113,14 +155,8 @@ Four calendars stay clean on Radicale and KashCal while Org tags
             ("t" "All active tasks"
              ((alltodo ""
                        ((org-agenda-overriding-header "All active tasks")
-                        (org-super-agenda-groups
-                         '((:name "Priority A" :priority "A")
-                           (:name "Uni" :tag "uni")
-                           (:name "USThing" :tag "usthing")
-                           (:name "Homelab" :tag "homelab")
-                           (:name "Admin" :tag "admin")
-                           (:name "Everything Else" :anything t)))))))
-            ("m" "Meetings & Lectures"
+                        (org-super-agenda-groups ',task-groups)))))
+            ("m" "Meetings, Lectures & Exams"
              ((tags "meeting|lecture|lab|tutorial|exam"
                     ((org-agenda-overriding-header "Meetings, Lectures & Exams")))))))))
 #+end_src

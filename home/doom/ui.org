@@ -30,6 +30,25 @@ calendar headers, weekend dates, empty states, and comments stay crisp.
  '(region :background "#e0e0e0")
  '(shadow :foreground "#737b84")
  '(font-lock-comment-face :foreground "#7e868e"))
+
+;; Doom's `+evil-update-cursor-color-h' runs at depth -100 on
+;; `doom-load-theme-hook' (before `custom-set-faces!' at depth 0), caching
+;; doom-ayu-light's white cursor into `(get 'cursor 'evil-normal-color)'.
+(defun +ui-fix-cursor-color-h (&rest _)
+  "Pin cursor color after theme load so Evil never caches white on doom-ayu-light."
+  (set-face-background 'cursor "#3a414d")
+  (put 'cursor 'evil-normal-color "#3a414d")
+  (when (fboundp 'evil-set-cursor-color)
+    (evil-set-cursor-color "#3a414d")))
+
+(add-hook 'doom-load-theme-hook #'+ui-fix-cursor-color-h 90)
+(add-hook 'after-make-frame-functions
+          (lambda (frame)
+            (when (display-graphic-p frame)
+              (with-selected-frame frame
+                (+ui-fix-cursor-color-h))))
+          90)
+(+ui-fix-cursor-color-h)
 #+end_src
 
 * Braille Font Fix (macOS)
@@ -124,11 +143,14 @@ gutter stay monospaced so columns line up cleanly.
   (custom-set-faces!
     '(org-agenda-calendar-event :inherit default)
     '(org-agenda-calendar-sexp :inherit default)
-    '(org-agenda-structure :inherit font-lock-keyword-face :weight bold)
-    '(org-agenda-date :inherit default :weight bold)
-    '(org-agenda-date-today :inherit org-agenda-date :slant italic)
-    '(org-agenda-date-weekend :inherit org-agenda-date)
-    '(org-agenda-current-time :inherit org-agenda-date)
+    '(org-agenda-structure :foreground "#fa8d3e" :weight bold :height 1.05)
+    '(org-agenda-date :foreground "#3a414d" :weight bold)
+    '(org-agenda-date-today :foreground "#a37acc" :weight bold :slant italic)
+    '(org-agenda-date-weekend :foreground "#737b84" :weight bold)
+    '(org-agenda-current-time :foreground "#fa8d3e" :weight bold)
+    '(org-scheduled-previously :foreground "#b91c1c" :weight semibold)
+    '(org-upcoming-deadline :foreground "#575f66")
+    '(org-warning :foreground "#b91c1c" :weight bold)
     '(org-agenda-done :inherit shadow)
     '(org-agenda-dimmed-todo-face :inherit shadow))
   ;; `org-time-grid' carries its own DarkGoldenrod foreground, so an
@@ -138,6 +160,10 @@ gutter stay monospaced so columns line up cleanly.
       (set-face-attribute 'org-time-grid nil :foreground fg :weight 'normal)))
   (when (facep 'org-time-grid) (+org-time-grid-face))
   (add-hook 'doom-load-theme-hook #'+org-time-grid-face))
+
+(after! org-super-agenda
+  (custom-set-faces!
+    '(org-super-agenda-header :foreground "#399ee6" :weight bold :background unspecified)))
 #+end_src
 
 * org-tidy
