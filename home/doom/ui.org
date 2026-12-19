@@ -81,14 +81,15 @@ gutter stay monospaced so columns line up cleanly.
 
 #+begin_src emacs-lisp
 (after! org-modern
-  ;; ▶/▼-style folding indicators instead of N leading stars.
-  (setq org-modern-star 'fold
+  ;; ▶/▼-style folding indicators instead of N leading stars; no pill borders.
+  (setq org-modern-label-border nil
+        org-modern-star 'fold
         org-modern-fold-stars '(("▸" . "▾")
                                 ("▹" . "▿")
                                 ("▶" . "▼")
                                 ("▷" . "▽")
                                 ("⯈" . "⯆")))
-  ;; A hot/warm/cool ramp for priorities.
+  ;; A hot/warm/cool ramp for priorities. Only #A gets a subtle background tint.
   (defface +org-priority-a '((t :inherit error)) "Priority A.")
   (defface +org-priority-b '((t :inherit warning)) "Priority B.")
   (defface +org-priority-c '((t :inherit success)) "Priority C.")
@@ -97,9 +98,20 @@ gutter stay monospaced so columns line up cleanly.
           (?B . +org-priority-b)
           (?C . +org-priority-c))
         org-modern-priority-faces
-        '((?A :inherit +org-priority-a :inverse-video t)
-          (?B :inherit +org-priority-b :inverse-video t)
-          (?C :inherit +org-priority-c :inverse-video t))))
+        '((?A :foreground "#b91c1c" :background "#fee2e2" :weight bold)
+          (?B :foreground "#fa8d3e" :weight bold)
+          (?C :foreground "#737b84" :weight normal))))
+
+;; Render org-modern labels as clean full-size foreground text (no dark pills).
+(custom-set-faces!
+ '(org-modern-label :height 1.0 :width normal :box nil)
+ '(org-modern-date-active :foreground "#575f66" :background unspecified :box nil :inherit fixed-pitch)
+ '(org-modern-date-inactive :foreground "#737b84" :background unspecified :box nil :inherit fixed-pitch)
+ '(org-modern-time-active :foreground "#575f66" :background unspecified :weight semibold :box nil :inherit fixed-pitch)
+ '(org-modern-time-inactive :foreground "#737b84" :background unspecified :box nil :inherit fixed-pitch)
+ '(org-modern-tag :foreground "#399ee6" :background unspecified :box nil :inherit fixed-pitch)
+ '(org-modern-todo :foreground "#fa8d3e" :background unspecified :inverse-video nil :weight bold :box nil)
+ '(org-modern-done :foreground "#737b84" :background unspecified :box nil :weight normal))
 
 ;; A little air between lines; buffer-local so code stays compact.
 (add-hook 'org-mode-hook (lambda () (setq-local line-spacing 0.15)))

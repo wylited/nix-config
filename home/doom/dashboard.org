@@ -36,6 +36,25 @@ cached agenda/tasks/upcoming-events summary, and quick productivity actions.
 (add-hook 'doom-load-theme-hook #'+dashboard-banner--font)
 (add-hook 'after-setting-font-hook #'+dashboard-banner--font 90)
 
+(defun +org-agenda-daily ()
+  "Open the daily & upcoming Org agenda dashboard."
+  (interactive)
+  (org-agenda nil "d"))
+
+(defun +dashboard-refresh-now ()
+  "Invalidate the agenda cache and redraw the dashboard immediately."
+  (interactive)
+  (setq +dashboard-agenda-cache nil)
+  (+dashboard-agenda--refresh))
+
+(map! :leader
+      :prefix "o"
+      :desc "Daily dashboard" "d" #'+org-agenda-daily
+      :desc "Refresh dashboard" "r" #'+dashboard-refresh-now)
+
+(setq +dashboard-banner-vertical-padding '(1 . 1)
+      +dashboard-anchor '(top . center))
+
 (setq +dashboard-functions
       '(+dashboard-mew-banner
         +dashboard-widget-agenda
@@ -45,11 +64,15 @@ cached agenda/tasks/upcoming-events summary, and quick productivity actions.
       '(("Daily dashboard"
          :icon (nerd-icons-octicon "nf-oct-checklist" :face '+dashboard-menu-title)
          :when (fboundp 'org-agenda)
-         :action (lambda () (interactive) (org-agenda nil "d")))
+         :action +org-agenda-daily)
         ("Quick capture"
          :icon (nerd-icons-octicon "nf-oct-plus" :face '+dashboard-menu-title)
          :when (fboundp 'org-capture)
          :action org-capture)
+        ("Sync calendars"
+         :icon (nerd-icons-octicon "nf-oct-sync" :face '+dashboard-menu-title)
+         :when (fboundp 'org-caldav-sync)
+         :action org-caldav-sync)
         ("Find roam note"
          :icon (nerd-icons-octicon "nf-oct-search" :face '+dashboard-menu-title)
          :when (fboundp 'org-roam-node-find)
@@ -58,6 +81,9 @@ cached agenda/tasks/upcoming-events summary, and quick productivity actions.
          :icon (nerd-icons-octicon "nf-oct-book" :face '+dashboard-menu-title)
          :when (fboundp 'org-roam-dailies-goto-today)
          :action org-roam-dailies-goto-today)
+        ("Refresh dashboard"
+         :icon (nerd-icons-octicon "nf-oct-sync" :face '+dashboard-menu-title)
+         :action +dashboard-refresh-now)
         ("Open org-agenda"
          :icon (nerd-icons-octicon "nf-oct-calendar" :face '+dashboard-menu-title)
          :when (fboundp 'org-agenda)
@@ -134,12 +160,38 @@ can never wipe =*doom*=.
       (substring-no-properties entry))))
 
 (defun +dashboard-agenda--priority (entry)
-  "Return ENTRY's priority letter, if any."
+  "Return ENTRY's explicit priority letter, or nil when none is set."
   (when-let* ((marker (+dashboard-agenda--marker entry)))
     (with-current-buffer (marker-buffer marker)
       (org-with-wide-buffer
        (goto-char marker)
-       (org-entry-get nil "PRIORITY")))))
+       (when-let* ((p (nth 3 (org-heading-components))))
+         (char-to-string p))))))
+
+(defun +dashboard-agenda--repeating-p (marker)
+  "Non-nil when the heading at MARKER carries a repeating timestamp."
+  (when (and (markerp marker) (marker-buffer marker))
+    (with-current-buffer (marker-buffer marker)
+      (org-with-wide-buffer
+       (goto-char marker)
+       (let ((end (save-excursion (outline-next-heading) (point))))
+         (save-excursion
+           (re-search-forward "<[^>]*\\+[0-9]+[hdwmy][^>]*>" end t)))))))
+
+(defun +dashboard-agenda--calendar-label (marker)
+  "Return a 9-column plain-text colored calendar label for MARKER."
+  (let* ((file (and (markerp marker) (marker-buffer marker)
+                    (buffer-file-name (marker-buffer marker))))
+         (base (and file (file-name-base file)))
+         (spec (pcase base
+                 ("birthdays" '("birthday" . (:foreground "#a37acc" :inherit fixed-pitch)))
+                 ("personal"  '("personal" . (:foreground "#399ee6" :inherit fixed-pitch)))
+                 ("uni"       '("uni"      . (:foreground "#fa8d3e" :inherit fixed-pitch)))
+                 ("tasks"     '("task"     . (:foreground "#86b300" :inherit fixed-pitch)))
+                 (_ (cons (or base "") 'shadow))))
+         (text (truncate-string-to-width (car spec) 8 0 nil "")))
+    (concat (propertize text 'face (cdr spec))
+            (make-string (max 0 (- 9 (string-width text))) ?\s))))
 
 (defun +dashboard-agenda--hhmm (entry)
   "Return ENTRY's start time as HH:MM, if it has one."
@@ -183,33 +235,26 @@ can never wipe =*doom*=.
   (truncate-string-to-width string width 0 nil "…"))
 
 (defun +dashboard-agenda--label (string width &optional face)
-  "Return STRING in FACE, padded to WIDTH display columns."
-  (concat (propertize string 'face (or face
-                                        (if (facep 'org-modern-time-active)
-                                            'org-modern-time-active
-                                          'default)))
+  "Return STRING in FACE (default `shadow', no background box), padded to WIDTH."
+  (concat (propertize string 'face (or face 'shadow))
           (make-string (max 0 (- width (string-width string))) ?\s)))
 
 (defun +dashboard-agenda--priority-face (priority)
-  "Return a label face for PRIORITY matching the Org agenda."
-  (when priority
-    (let* ((char (aref priority 0))
-           (label (and (boundp 'org-modern-priority-faces)
-                       (cdr (assq char org-modern-priority-faces)))))
-      (cond (label (list label
-                         (if (facep 'org-modern-label)
-                             'org-modern-label
-                           'default)))
-            ((and (boundp 'org-priority-faces)
-                  (cdr (assq char org-priority-faces))))
-            (t '+dashboard-menu-title)))))
+  "Return a foreground face for explicit PRIORITY; only #A gets a tint."
+  (pcase priority
+    ("A" '(:foreground "#b91c1c" :background "#fee2e2" :weight bold))
+    ("B" '(:foreground "#fa8d3e" :weight bold))
+    ("C" '(:foreground "#737b84" :weight normal))
+    (_ 'default)))
 
 (defun +dashboard-agenda--event-line (entry title-width)
   "Format a timed ENTRY for today's section, TITLE-WIDTH columns wide."
-  (let ((time (or (get-text-property 0 'time entry) "")))
+  (let ((time (or (get-text-property 0 'time entry) ""))
+        (marker (+dashboard-agenda--marker entry)))
     (concat "  "
             (+dashboard-agenda--label (if (string-empty-p time) "all-day" time) 11)
             " "
+            (+dashboard-agenda--calendar-label marker)
             (+dashboard-agenda--button
              entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) title-width)))))
 
@@ -226,18 +271,25 @@ can never wipe =*doom*=.
                           (encode-time 0 0 12 (nth 1 gregorian)
                                        (nth 0 gregorian) (nth 2 gregorian))))))
          (priority (+dashboard-agenda--priority entry))
+         (marker (+dashboard-agenda--marker entry))
          (when-string (string-trim (concat label " "
-                                           (or (+dashboard-agenda--hhmm entry) "")))))
+                                           (or (+dashboard-agenda--hhmm entry) ""))))
+         (prio-str (if priority
+                       (concat (propertize (concat "#" priority)
+                                           'face (+dashboard-agenda--priority-face priority))
+                               " ")
+                     "")))
     (concat "  "
-            (+dashboard-agenda--label when-string 12
-                                      (if (< day today) 'error nil))
+            (+dashboard-agenda--label
+             when-string 12
+             (when (< day today)
+               '(:foreground "#b91c1c" :background "#fee2e2" :weight bold)))
             " "
-            (propertize (format "%-2s" (if priority (concat "#" priority) ""))
-                        'face (or (+dashboard-agenda--priority-face priority)
-                                  '+dashboard-menu-title))
-            " "
+            (+dashboard-agenda--calendar-label marker)
+            prio-str
             (+dashboard-agenda--button
-             entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) title-width)))))
+             entry (+dashboard-agenda--fit (+dashboard-agenda--title entry)
+                                           (if priority (- title-width 3) title-width))))))
 
 (defun +dashboard-agenda--open-tasks (files title-width)
   "Return formatted lines for undated open TODO/NEXT/WAIT entries in FILES."
@@ -251,9 +303,15 @@ can never wipe =*doom*=.
                     (not (org-entry-get nil "SCHEDULED"))
                     (not (org-entry-get nil "DEADLINE")))
            (let* ((marker (point-marker))
-                  (priority (org-entry-get nil "PRIORITY"))
+                  (raw-prio (nth 3 (org-heading-components)))
+                  (priority (and raw-prio (char-to-string raw-prio)))
+                  (prio-str (if priority
+                                (concat (propertize (concat "#" priority)
+                                                    'face (+dashboard-agenda--priority-face priority))
+                                        " ")
+                              ""))
                   (title (substring-no-properties (org-get-heading t t t t)))
-                  (label (+dashboard-agenda--fit title title-width))
+                  (label (+dashboard-agenda--fit title (if priority (- title-width 3) title-width)))
                   (button (with-temp-buffer
                             (insert-text-button label
                                                 'action #'+dashboard-agenda--goto
@@ -264,17 +322,16 @@ can never wipe =*doom*=.
              (push (concat "  "
                            (+dashboard-agenda--label "open" 12 'shadow)
                            " "
-                           (propertize (format "%-2s" (if priority (concat "#" priority) ""))
-                                       'face (or (+dashboard-agenda--priority-face priority)
-                                                 '+dashboard-menu-title))
-                           " "
+                           (+dashboard-agenda--calendar-label marker)
+                           prio-str
                            button)
                    lines))))
        nil existing))
     (nreverse lines)))
 
 (defun +dashboard-agenda--upcoming-events (files today event-width)
-  "Return formatted lines for events in FILES after TODAY."
+  "Return formatted lines for events in FILES after TODAY.
+Non-repeating multi-day spans are deduplicated to their first upcoming day."
   (let* ((seen (make-hash-table :test #'equal))
          (events
           (cl-loop
@@ -297,10 +354,15 @@ can never wipe =*doom*=.
                                (< da db))))))
       (let* ((day (+dashboard-agenda--absolute-day entry))
              (marker (+dashboard-agenda--marker entry))
-             (key (format "%S:%S:%S"
-                          (and marker (marker-buffer marker))
-                          (and marker (marker-position marker))
-                          day)))
+             (repeating (+dashboard-agenda--repeating-p marker))
+             (key (if repeating
+                      (format "%S:%S:%S"
+                              (and marker (marker-buffer marker))
+                              (and marker (marker-position marker))
+                              day)
+                    (format "%S:%S"
+                            (and marker (marker-buffer marker))
+                            (and marker (marker-position marker))))))
         (when (and day (> day today) (not (gethash key seen)))
           (puthash key t seen)
           (let* ((gregorian (calendar-gregorian-from-absolute day))
@@ -313,13 +375,14 @@ can never wipe =*doom*=.
             (push (concat "  "
                           (+dashboard-agenda--label label 12)
                           " "
+                          (+dashboard-agenda--calendar-label marker)
                           (+dashboard-agenda--button
                            entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) event-width)))
                   lines)))))
     (nreverse lines)))
 
 (defun +dashboard-agenda--calendar-lines ()
-  "Return eight 21-column lines for the current month."
+  "Return 21-column month grid lines, omitting trailing blank weeks."
   (require 'calendar)
   (let* ((today (calendar-current-date))
          (month (nth 0 today))
@@ -336,27 +399,30 @@ can never wipe =*doom*=.
                    'help-echo "Open full calendar"
                    'face '+dashboard-menu-title)
                   (buffer-string)))
-         (pad (max 0 (/ (- 21 (length title)) 2))))
+         (pad (max 0 (/ (- 21 (length title)) 2)))
+         (weeks (cl-loop for week from 0 below 6
+                         for row = (concat
+                                    (cl-loop for col from 0 below 7
+                                             for abs = (+ start (* week 7) col)
+                                             for date = (calendar-gregorian-from-absolute abs)
+                                             concat (if (= (nth 0 date) month)
+                                                        (propertize (format "%2d" (nth 1 date))
+                                                                    'face
+                                                                    (cond ((= abs today-abs)
+                                                                           'org-agenda-date-today)
+                                                                          ((memq col '(5 6)) 'shadow)
+                                                                          (t 'default)))
+                                                      "  ")
+                                             concat (if (< col 6) " " ""))
+                                    " ")
+                         unless (string-blank-p row)
+                         collect row)))
     (append
      (list (concat (make-string pad ?\s)
                    (propertize title 'face '+dashboard-menu-title)
                    (make-string (max 0 (- 21 (length title) pad)) ?\s)))
      (list (concat (propertize "Mo Tu We Th Fr Sa Su" 'face 'shadow) " "))
-     (cl-loop for week from 0 below 6
-              collect (concat
-                       (cl-loop for col from 0 below 7
-                                for abs = (+ start (* week 7) col)
-                                for date = (calendar-gregorian-from-absolute abs)
-                                concat (if (= (nth 0 date) month)
-                                           (propertize (format "%2d" (nth 1 date))
-                                                       'face
-                                                       (cond ((= abs today-abs)
-                                                              'org-agenda-date-today)
-                                                             ((memq col '(5 6)) 'shadow)
-                                                             (t 'default)))
-                                         "  ")
-                                concat (if (< col 6) " " ""))
-                       " ")))))
+     weeks)))
 
 (defun +dashboard-agenda--lines ()
   "Build the agenda widget's lines."
@@ -366,8 +432,10 @@ can never wipe =*doom*=.
          (win (get-buffer-window +dashboard-name))
          (width (if win (window-body-width win) 100))
          (calendar-p (> width 60))
-         (event-width (max 24 (- width (if calendar-p 38 15))))
-         (task-width (max 24 (- width 20)))
+         ;; Prefix widths include the 9-col calendar source label.
+         (event-width (max 24 (- width (if calendar-p 47 24))))
+         (task-width (max 24 (- width 25)))
+         (upcoming-width (max 24 (- width 25)))
          (today (org-today))
          (last (+ today (1- +dashboard-agenda-days)))
          (events
@@ -416,7 +484,7 @@ can never wipe =*doom*=.
               (error nil)))
            (upcoming-events
             (condition-case nil
-                (+dashboard-agenda--upcoming-events files today (max 24 (- width 16)))
+                (+dashboard-agenda--upcoming-events files today upcoming-width)
               (error nil)))
            (today-lines
             (append
