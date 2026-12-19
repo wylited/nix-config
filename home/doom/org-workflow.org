@@ -79,7 +79,7 @@ Four calendars stay clean on Radicale and KashCal while Org tags
 (after! org-agenda
   (let ((event-groups
          '((:name "Overdue" :deadline past :scheduled past)
-           (:name "Today" :time-grid t :date today :scheduled today :deadline today)
+           (:name "Today" :date today :scheduled today :deadline today)
            (:name "Lectures & Labs" :tag ("lecture" "lab" "tutorial"))
            (:name "Meetings" :tag "meeting")
            (:name "Exams" :tag "exam")
