@@ -1,0 +1,165 @@
+#+TITLE: Org Workflow, Roam & Queries
+#+PROPERTY: header-args:emacs-lisp :tangle org-workflow.el :results output silent
+
+Core Org settings, tag-based capture across the 4 calendar collections
+(=personal=, =uni=, =birthdays=, =tasks=), =org-super-agenda=, =org-ql=,
+=org-roam=, and Typst math previews.
+
+* Core Org & Capture
+
+Do NOT set =org-log-done= here: =caldav.org= intentionally avoids =CLOSED=
+timestamps when syncing VTODO entries with Radicale and KashCal.
+
+#+begin_src emacs-lisp
+(setq org-directory "~/org"
+      org-agenda-files (list "~/org/calendar/")
+      ;; Set before Doom's roam module loads so it honors ~/org/notes/.
+      org-roam-directory (file-truename "~/org/notes/"))
+
+(after! org
+  (setq org-auto-align-tags nil
+        org-tags-column 0
+        org-agenda-tags-column 0
+        org-catch-invisible-edits 'show-and-error
+        org-special-ctrl-a/e t
+        org-insert-heading-respect-content t
+        org-ellipsis "…"
+        ;; Keep `org-startup-indented' off so org-modern fringe styling works.
+        org-startup-indented nil
+        org-agenda-start-day "0d"
+        org-archive-location (expand-file-name "archive/%s_archive::" org-directory)
+        org-todo-keywords '((sequence "TODO(t)" "NEXT(n)" "WAIT(w)" "|" "DONE(d)" "CANCELLED(c)"))
+        org-refile-targets '((org-agenda-files :maxlevel . 2))
+        org-refile-use-outline-path 'file
+        org-outline-path-complete-in-steps nil
+        org-agenda-span 14
+        org-agenda-window-setup 'current-window
+        org-deadline-warning-days 7
+        org-agenda-skip-deadline-if-done t
+        org-agenda-skip-scheduled-if-done t
+        org-agenda-skip-timestamp-if-done t
+        org-capture-templates
+        '(("t" "Task" entry (file "~/org/calendar/tasks.org")
+           "* TODO %?\n" :empty-lines 0)
+          ("e" "Personal event" entry (file "~/org/calendar/personal.org")
+           "* %? :personal:\n%^T\n" :empty-lines 0)
+          ("m" "Meeting" entry (file "~/org/calendar/personal.org")
+           "* %? :meeting:\n%^T\n" :empty-lines 0)
+          ("l" "Uni lecture/lab" entry (file "~/org/calendar/uni.org")
+           "* %? :lecture:\n%^T\n" :empty-lines 0)
+          ("x" "Uni exam" entry (file "~/org/calendar/uni.org")
+           "* %? :exam:\n%^T\n" :empty-lines 0)
+          ("c" "Competition" entry (file "~/org/calendar/personal.org")
+           "* %? :competition:\n%^T\n" :empty-lines 0)
+          ("b" "Birthday" entry (file "~/org/calendar/birthdays.org")
+           "* %?\n%^t\n" :empty-lines 0))))
+#+end_src
+
+* Executive Agenda (org-super-agenda & org-ql)
+
+Four calendars stay clean on Radicale and KashCal while Org tags
+(=:lecture:=, =:lab:=, =:tutorial:=, =:meeting:=, =:exam:=, =:competition:=,
+=:flight:=, =:finance:=, =:personal:=) group them into focused agenda sections.
+
+#+begin_src emacs-lisp
+(use-package! org-super-agenda
+  :after org-agenda
+  :config
+  ;; Empty header map so Evil j/k navigation works across group headers.
+  (setq org-super-agenda-header-map (make-sparse-keymap))
+  (org-super-agenda-mode 1))
+
+(use-package! org-ql
+  :defer t)
+
+(map! :leader
+      :prefix "o"
+      :desc "Org QL search" "Q" #'org-ql-search)
+
+(after! org-agenda
+  (let ((event-groups
+         '((:name "Overdue" :deadline past :scheduled past)
+           (:name "Today" :time-grid t :date today :scheduled today :deadline today)
+           (:name "Lectures & Labs" :tag ("lecture" "lab" "tutorial"))
+           (:name "Meetings" :tag "meeting")
+           (:name "Exams" :tag "exam")
+           (:name "Competitions" :tag "competition")
+           (:name "Birthdays" :category "birthdays")
+           (:name "Upcoming Events" :anything t)))
+        (task-groups
+         '((:name "Uni" :tag "uni")
+           (:name "USThing" :tag "usthing")
+           (:name "Homelab" :tag "homelab")
+           (:name "Admin" :tag "admin")
+           (:name "Other Open Tasks" :anything t))))
+    (setq org-agenda-custom-commands
+          `(("d" "Daily & upcoming dashboard"
+             ((agenda ""
+                      ((org-agenda-span 14)
+                       (org-agenda-start-day "0d")
+                       (org-agenda-overriding-header "Schedule · next 14 days")
+                       (org-super-agenda-groups ',event-groups)))
+              (todo "NEXT|TODO|WAIT"
+                    ((org-agenda-overriding-header "Open tasks (no date)")
+                     (org-agenda-skip-function
+                      '(org-agenda-skip-entry-if 'scheduled 'deadline))
+                     (org-super-agenda-groups ',task-groups)))))
+            ("u" "Upcoming (30 days)"
+             ((agenda ""
+                      ((org-agenda-span 30)
+                       (org-agenda-start-day "0d")
+                       (org-agenda-overriding-header "Upcoming · next 30 days")
+                       (org-super-agenda-groups ',event-groups)))))
+            ("t" "All active tasks"
+             ((alltodo ""
+                       ((org-agenda-overriding-header "All active tasks")
+                        (org-super-agenda-groups
+                         '((:name "Priority A" :priority "A")
+                           (:name "Uni" :tag "uni")
+                           (:name "USThing" :tag "usthing")
+                           (:name "Homelab" :tag "homelab")
+                           (:name "Admin" :tag "admin")
+                           (:name "Everything Else" :anything t)))))))
+            ("m" "Meetings & Lectures"
+             ((tags "meeting|lecture|lab|tutorial|exam"
+                    ((org-agenda-overriding-header "Meetings, Lectures & Exams")))))))))
+#+end_src
+
+* Knowledge Base (org-roam)
+
+Uses Emacs 31's built-in SQLite connector and indexes =~/org/notes/= (with
+dailies under =~/org/notes/journal/= matching existing =YYYY-MM-DD.org= files).
+
+#+begin_src emacs-lisp
+(after! org-roam
+  (setq org-roam-directory (file-truename "~/org/notes/")
+        org-roam-dailies-directory "journal/"
+        org-roam-database-connector 'sqlite-builtin
+        org-roam-db-location (expand-file-name "org-roam.db" doom-cache-dir)
+        org-roam-capture-templates
+        '(("d" "default" plain "%?"
+           :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n")
+           :unnarrowed t)
+          ("u" "uni concept" plain "%?"
+           :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                              "#+title: ${title}\n#+filetags: :uni:\n")
+           :unnarrowed t))
+        org-roam-dailies-capture-templates
+        '(("d" "default" entry "* %?"
+           :target (file+head "%<%Y-%m-%d>.org"
+                              "#+title: %<%Y-%m-%d>\n#+filetags: :daily:\n")))))
+#+end_src
+
+* Typst Math Previews
+
+Native Typst math in Org: =$x$= inline, =$ x $= display.
+
+#+begin_src emacs-lisp
+(add-hook 'org-mode-hook #'org-typst-preview-mode)
+(add-hook 'org-mode-hook #'org-typst-preview-auto-mode)
+(add-hook 'org-mode-hook #'org-typst-preview-dollar-mode)
+(with-eval-after-load 'org-typst-preview
+  (setq org-typst-preview-scale 1.0)
+  (add-to-list 'org-export-backends 'typst))
+#+end_src

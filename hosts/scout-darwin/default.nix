@@ -13,6 +13,11 @@ in
   nixpkgs.config.android_sdk.accept_license = true;
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  nix.gc = {
+    automatic = true;
+    interval = { Weekday = 0; Hour = 3; Minute = 0; };
+    options = "--delete-older-than 30d";
+  };
 
   # Agent CLIs are npm/bun globals (pi self-updates; nix can't own the prefix),
   # but a plain login shell must find them. nix-darwin's /etc/zshenv resets

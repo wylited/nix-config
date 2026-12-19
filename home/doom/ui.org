@@ -1,0 +1,163 @@
+#+TITLE: UI & Visual Styling
+#+PROPERTY: header-args:emacs-lisp :tangle ui.el :results output silent
+
+Theme compatibility, readability contrast overrides, macOS Braille font
+resolution, Org typography, =org-modern=, =org-tidy=, and =calfw=.
+
+* Theme Fix (Emacs 31)
+
+Emacs 31 rejects =doom-ayu-light= because of a Gnus face cycle: Gnus makes
+=gnus-group-news-low= inherit =gnus-group-news-low-empty=, while doom-themes
+makes =gnus-group-news-low-empty= inherit =gnus-group-news-low=.
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'doom-themes-base
+  (let ((cell (assq 'gnus-group-news-low-empty doom-themes-base-faces)))
+    (when cell
+      (setcdr cell '(:inherit 'gnus-group-mail-1 :weight 'normal)))))
+#+end_src
+
+* Cursor & Contrast Readability
+
+=doom-ayu-light= leaves =cursor= white and sets =shadow= / =font-lock-comment-face=
+far too pale (=base5= is ~1.18:1 contrast on =#fafafa=).  Pin legible grays so
+calendar headers, weekend dates, empty states, and comments stay crisp.
+
+#+begin_src emacs-lisp
+(custom-set-faces!
+ '(cursor :background "#3a414d")
+ '(hl-line :background "#f0f0f0")
+ '(region :background "#e0e0e0")
+ '(shadow :foreground "#737b84")
+ '(font-lock-comment-face :foreground "#7e868e"))
+#+end_src
+
+* Braille Font Fix (macOS)
+
+On macOS, =unicode-fonts= maps Braille Patterns (=U+2800..U+28FF=) to ="Apple Braille"=,
+whose family includes Outline/Pinpoint variants that draw an 8-dot grid for
+=U+2800= (blank).  ="Apple Symbols"= carries the exact regular Braille glyphs
+with an empty =U+2800= and no outline variants.
+
+#+begin_src emacs-lisp
+(defun +braille-font-setup (&optional frame)
+  "Force Unicode Braille (U+2800..U+28FF) to a clean font with an empty U+2800."
+  (when (display-graphic-p frame)
+    (set-fontset-font t '(#x2800 . #x28ff)
+                      (font-spec :family (if (eq system-type 'darwin)
+                                             "Apple Symbols"
+                                           "Iosevka Nerd Font Mono"))
+                      frame 'prepend)))
+
+(add-hook 'after-setting-font-hook #'+braille-font-setup 90)
+(add-hook 'after-make-frame-functions #'+braille-font-setup 90)
+(when (display-graphic-p)
+  (+braille-font-setup))
+#+end_src
+
+* Variable Pitch & Line Numbers
+
+Prose in Org uses Atkinson Hyperlegible; code, tables, and the line-number
+gutter stay monospaced so columns line up cleanly.
+
+#+begin_src emacs-lisp
+(add-hook 'org-mode-hook #'variable-pitch-mode)
+(custom-set-faces!
+ '(org-block :inherit fixed-pitch)
+ '(org-block-begin-line :inherit fixed-pitch)
+ '(org-block-end-line :inherit fixed-pitch)
+ '(org-code :inherit fixed-pitch)
+ '(org-verbatim :inherit fixed-pitch)
+ '(org-table :inherit fixed-pitch)
+ '(org-src :inherit fixed-pitch)
+ '(org-formula :inherit fixed-pitch))
+
+(custom-set-faces!
+ '(line-number :inherit fixed-pitch :foreground "#8a9199")
+ '(line-number-current-line :inherit fixed-pitch))
+#+end_src
+
+* Pretty Org (org-modern)
+
+#+begin_src emacs-lisp
+(after! org-modern
+  ;; ▶/▼-style folding indicators instead of N leading stars.
+  (setq org-modern-star 'fold
+        org-modern-fold-stars '(("▸" . "▾")
+                                ("▹" . "▿")
+                                ("▶" . "▼")
+                                ("▷" . "▽")
+                                ("⯈" . "⯆")))
+  ;; A hot/warm/cool ramp for priorities.
+  (defface +org-priority-a '((t :inherit error)) "Priority A.")
+  (defface +org-priority-b '((t :inherit warning)) "Priority B.")
+  (defface +org-priority-c '((t :inherit success)) "Priority C.")
+  (setq org-priority-faces
+        '((?A . +org-priority-a)
+          (?B . +org-priority-b)
+          (?C . +org-priority-c))
+        org-modern-priority-faces
+        '((?A :inherit +org-priority-a :inverse-video t)
+          (?B :inherit +org-priority-b :inverse-video t)
+          (?C :inherit +org-priority-c :inverse-video t))))
+
+;; A little air between lines; buffer-local so code stays compact.
+(add-hook 'org-mode-hook (lambda () (setq-local line-spacing 0.15)))
+#+end_src
+
+* Agenda Readability
+
+#+begin_src emacs-lisp
+(after! org-agenda
+  (custom-set-faces!
+    '(org-agenda-calendar-event :inherit default)
+    '(org-agenda-calendar-sexp :inherit default)
+    '(org-agenda-structure :inherit font-lock-keyword-face :weight bold)
+    '(org-agenda-date :inherit default :weight bold)
+    '(org-agenda-date-today :inherit org-agenda-date :slant italic)
+    '(org-agenda-date-weekend :inherit org-agenda-date)
+    '(org-agenda-current-time :inherit org-agenda-date)
+    '(org-agenda-done :inherit shadow)
+    '(org-agenda-dimmed-todo-face :inherit shadow))
+  ;; `org-time-grid' carries its own DarkGoldenrod foreground, so an
+  ;; `:inherit' spec cannot override it.  Use the theme's foreground instead.
+  (defun +org-time-grid-face (&rest _)
+    (when-let ((fg (and (fboundp 'doom-color) (doom-color 'fg))))
+      (set-face-attribute 'org-time-grid nil :foreground fg :weight 'normal)))
+  (when (facep 'org-time-grid) (+org-time-grid-face))
+  (add-hook 'doom-load-theme-hook #'+org-time-grid-face))
+#+end_src
+
+* org-tidy
+
+Hides =:PROPERTIES:…:END:= drawers behind an inline indicator (♯).
+
+#+begin_src emacs-lisp
+(use-package! org-tidy
+  :hook (org-mode . org-tidy-mode))
+#+end_src
+
+* Agenda Calendar (calfw)
+
+#+begin_src emacs-lisp
+(after! calfw
+  (setq calfw-face-item-separator-color nil
+        calfw-render-line-breaker 'calfw-render-line-breaker-none
+        calfw-fchar-junction ?╋
+        calfw-fchar-vertical-line ?┃
+        calfw-fchar-horizontal-line ?━
+        calfw-fchar-left-junction ?┣
+        calfw-fchar-right-junction ?┫
+        calfw-fchar-top-junction ?┯
+        calfw-fchar-top-left-corner ?┏
+        calfw-fchar-top-right-corner ?┓)
+  (define-key calfw-calendar-mode-map "q" #'quit-window)
+  (when (fboundp 'evil-define-key)
+    (evil-define-key 'normal calfw-calendar-mode-map (kbd "q") #'quit-window)))
+
+(defun +org-calendar-open ()
+  "Open the full `calfw-org' month calendar."
+  (interactive)
+  (require 'calfw-org)
+  (calfw-org-open-calendar))
+#+end_src

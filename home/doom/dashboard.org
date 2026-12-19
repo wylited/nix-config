@@ -1,0 +1,549 @@
+#+TITLE: Doom Dashboard
+#+PROPERTY: header-args:emacs-lisp :tangle dashboard.el :results output silent
+
+Custom =*doom*= dashboard: =mew.txt= banner rendered with non-outline Braille,
+cached agenda/tasks/upcoming-events summary, and quick productivity actions.
+
+* Banner & Menu
+
+#+begin_src emacs-lisp
+(defun +dashboard-mew-banner ()
+  "Draw `mew.txt' as the dashboard banner."
+  (when-let* ((file (expand-file-name "mew.txt" doom-user-dir))
+              ((file-readable-p file)))
+    (let ((art (with-temp-buffer
+                 (insert-file-contents file)
+                 (string-trim-right (buffer-string) "\n+"))))
+      (+dashboard-insert (propertize art 'face '+dashboard-banner)))))
+
+(defun +dashboard-banner--font (&rest _)
+  "Render the banner cleanly with readable contrast and non-outline Braille."
+  (when (facep '+dashboard-banner)
+    (let ((fg (or (and (fboundp 'doom-color) (doom-color 'fg)) "#575f66"))
+          (size (round (* 10 (or (and (fontp doom-font)
+                                      (font-get doom-font :size))
+                                 18)))))
+      (apply #'set-face-attribute '+dashboard-banner nil
+             :foreground fg
+             :height size
+             :weight 'regular
+             :slant 'normal
+             (when (eq system-type 'darwin)
+               (list :family "Apple Symbols"))))))
+
+(when (facep '+dashboard-banner)
+  (+dashboard-banner--font))
+(add-hook 'doom-load-theme-hook #'+dashboard-banner--font)
+(add-hook 'after-setting-font-hook #'+dashboard-banner--font 90)
+
+(setq +dashboard-functions
+      '(+dashboard-mew-banner
+        +dashboard-widget-agenda
+        +dashboard-widget-shortmenu))
+
+(setq +dashboard-menu-sections
+      '(("Daily dashboard"
+         :icon (nerd-icons-octicon "nf-oct-checklist" :face '+dashboard-menu-title)
+         :when (fboundp 'org-agenda)
+         :action (lambda () (interactive) (org-agenda nil "d")))
+        ("Quick capture"
+         :icon (nerd-icons-octicon "nf-oct-plus" :face '+dashboard-menu-title)
+         :when (fboundp 'org-capture)
+         :action org-capture)
+        ("Find roam note"
+         :icon (nerd-icons-octicon "nf-oct-search" :face '+dashboard-menu-title)
+         :when (fboundp 'org-roam-node-find)
+         :action org-roam-node-find)
+        ("Today's journal"
+         :icon (nerd-icons-octicon "nf-oct-book" :face '+dashboard-menu-title)
+         :when (fboundp 'org-roam-dailies-goto-today)
+         :action org-roam-dailies-goto-today)
+        ("Open org-agenda"
+         :icon (nerd-icons-octicon "nf-oct-calendar" :face '+dashboard-menu-title)
+         :when (fboundp 'org-agenda)
+         :action org-agenda)
+        ("Recently opened files"
+         :icon (nerd-icons-faicon "nf-fa-file_text" :face '+dashboard-menu-title)
+         :action recentf-open-files)
+        ("Open private configuration"
+         :icon (nerd-icons-octicon "nf-oct-tools" :face '+dashboard-menu-title)
+         :when (file-directory-p doom-user-dir)
+         :action doom/open-private-config)))
+#+end_src
+
+* Agenda Summary Widget
+
+Cached for five minutes, built on an idle timer, and guarded so widget errors
+can never wipe =*doom*=.
+
+#+begin_src emacs-lisp
+(defvar +dashboard-agenda-cache nil
+  "Cached agenda summary, plist (:time FLOAT :lines LIST-OF-STRINGS).")
+(defvar +dashboard-agenda-ttl 300
+  "Seconds before the dashboard agenda cache is rebuilt.")
+(defvar +dashboard-agenda-days 7
+  "Days of upcoming tasks to show, today included.")
+(defvar +dashboard-agenda-upcoming-days 30
+  "Days ahead to preview upcoming calendar events.")
+(defvar +dashboard-agenda-event-limit 6
+  "Maximum events listed for today; the rest are summarized.")
+(defvar +dashboard-agenda-upcoming-limit 5
+  "Maximum upcoming events listed beyond today; the rest are summarized.")
+(defvar +dashboard-agenda-task-limit 8
+  "Maximum deadline/scheduled entries listed; the rest are summarized.")
+(defvar +dashboard-agenda-open-task-limit 8
+  "Maximum undated open tasks listed; the rest are summarized.")
+(defvar +dashboard-agenda-pending-timer nil
+  "Idle timer for the next agenda rebuild, if any.")
+(defvar +dashboard-agenda-refresh-timer nil
+  "Repeating timer that notices a stale cache while the dashboard is visible.")
+
+(defun +dashboard-agenda--date (offset)
+  "Return the calendar date OFFSET days from today."
+  (let ((time (decode-time (time-add (current-time) (* offset 86400)))))
+    (list (nth 4 time) (nth 3 time) (nth 5 time))))
+
+(defun +dashboard-agenda--absolute-day (entry)
+  "Return ENTRY's absolute day number."
+  (let ((date (get-text-property 0 'date entry)))
+    (cond ((integerp date) date)
+          ((listp date) (calendar-absolute-from-gregorian date)))))
+
+(defun +dashboard-agenda--marker (entry)
+  "Return ENTRY's heading marker while its buffer is alive."
+  (let ((marker (get-text-property 0 'org-hd-marker entry)))
+    (and (markerp marker) (marker-buffer marker) marker)))
+
+(defun +dashboard-agenda--active-p (entry)
+  "Non-nil when ENTRY is not an already-done task."
+  (let ((marker (+dashboard-agenda--marker entry)))
+    (or (null marker)
+        (with-current-buffer (marker-buffer marker)
+          (org-with-wide-buffer
+           (goto-char marker)
+           (not (org-entry-is-done-p)))))))
+
+(defun +dashboard-agenda--title (entry)
+  "Return ENTRY's heading without TODO keyword, priority or tags."
+  (let ((marker (+dashboard-agenda--marker entry)))
+    (if marker
+        (with-current-buffer (marker-buffer marker)
+          (org-with-wide-buffer
+           (goto-char marker)
+           (substring-no-properties (org-get-heading t t t t))))
+      (substring-no-properties entry))))
+
+(defun +dashboard-agenda--priority (entry)
+  "Return ENTRY's priority letter, if any."
+  (when-let* ((marker (+dashboard-agenda--marker entry)))
+    (with-current-buffer (marker-buffer marker)
+      (org-with-wide-buffer
+       (goto-char marker)
+       (org-entry-get nil "PRIORITY")))))
+
+(defun +dashboard-agenda--hhmm (entry)
+  "Return ENTRY's start time as HH:MM, if it has one."
+  (when-let* ((time (get-text-property 0 'time entry))
+              ((string-match "^\\([0-9]\\{1,2\\}:[0-9]\\{2\\}\\)" time)))
+    (match-string 1 time)))
+
+(defun +dashboard-agenda--entries (files date &rest types)
+  "Return agenda entries for DATE in FILES of TYPES."
+  (let ((org-agenda-buffer nil)
+        (org-agenda-current-date nil)
+        (org-agenda-restrict nil))
+    (cl-loop for file in files
+             append (condition-case nil
+                        (apply #'org-agenda-get-day-entries file date types)
+                      (error nil)))))
+
+(defun +dashboard-agenda--goto (button)
+  "Jump to the Org entry behind BUTTON."
+  (let ((marker (button-get button 'org-marker)))
+    (when (and (markerp marker) (marker-buffer marker))
+      (pop-to-buffer (marker-buffer marker))
+      (goto-char marker)
+      (org-show-context))))
+
+(defun +dashboard-agenda--button (entry label)
+  "Return LABEL as a button that visits ENTRY."
+  (let ((marker (+dashboard-agenda--marker entry)))
+    (if (null marker)
+        label
+      (with-temp-buffer
+        (insert-text-button label
+                            'action #'+dashboard-agenda--goto
+                            'org-marker marker
+                            'follow-link t
+                            'help-echo "Jump to entry")
+        (buffer-string)))))
+
+(defun +dashboard-agenda--fit (string width)
+  "Truncate STRING to WIDTH display columns."
+  (truncate-string-to-width string width 0 nil "…"))
+
+(defun +dashboard-agenda--label (string width &optional face)
+  "Return STRING in FACE, padded to WIDTH display columns."
+  (concat (propertize string 'face (or face
+                                        (if (facep 'org-modern-time-active)
+                                            'org-modern-time-active
+                                          'default)))
+          (make-string (max 0 (- width (string-width string))) ?\s)))
+
+(defun +dashboard-agenda--priority-face (priority)
+  "Return a label face for PRIORITY matching the Org agenda."
+  (when priority
+    (let* ((char (aref priority 0))
+           (label (and (boundp 'org-modern-priority-faces)
+                       (cdr (assq char org-modern-priority-faces)))))
+      (cond (label (list label
+                         (if (facep 'org-modern-label)
+                             'org-modern-label
+                           'default)))
+            ((and (boundp 'org-priority-faces)
+                  (cdr (assq char org-priority-faces))))
+            (t '+dashboard-menu-title)))))
+
+(defun +dashboard-agenda--event-line (entry title-width)
+  "Format a timed ENTRY for today's section, TITLE-WIDTH columns wide."
+  (let ((time (or (get-text-property 0 'time entry) "")))
+    (concat "  "
+            (+dashboard-agenda--label (if (string-empty-p time) "all-day" time) 11)
+            " "
+            (+dashboard-agenda--button
+             entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) title-width)))))
+
+(defun +dashboard-agenda--task-line (entry title-width)
+  "Format a deadline/scheduled ENTRY, TITLE-WIDTH columns wide."
+  (let* ((day (+dashboard-agenda--absolute-day entry))
+         (today (org-today))
+         (gregorian (calendar-gregorian-from-absolute day))
+         (label (cond ((< day today) "Overdue")
+                      ((= day today) "Today")
+                      ((= day (1+ today)) "Tmrw")
+                      (t (format-time-string
+                          "%a %e"
+                          (encode-time 0 0 12 (nth 1 gregorian)
+                                       (nth 0 gregorian) (nth 2 gregorian))))))
+         (priority (+dashboard-agenda--priority entry))
+         (when-string (string-trim (concat label " "
+                                           (or (+dashboard-agenda--hhmm entry) "")))))
+    (concat "  "
+            (+dashboard-agenda--label when-string 12
+                                      (if (< day today) 'error nil))
+            " "
+            (propertize (format "%-2s" (if priority (concat "#" priority) ""))
+                        'face (or (+dashboard-agenda--priority-face priority)
+                                  '+dashboard-menu-title))
+            " "
+            (+dashboard-agenda--button
+             entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) title-width)))))
+
+(defun +dashboard-agenda--open-tasks (files title-width)
+  "Return formatted lines for undated open TODO/NEXT/WAIT entries in FILES."
+  (let ((org-agenda-restrict nil)
+        (existing (seq-filter #'file-exists-p files))
+        (lines nil))
+    (when existing
+      (org-map-entries
+       (lambda ()
+         (when (and (member (org-get-todo-state) '("TODO" "NEXT" "WAIT"))
+                    (not (org-entry-get nil "SCHEDULED"))
+                    (not (org-entry-get nil "DEADLINE")))
+           (let* ((marker (point-marker))
+                  (priority (org-entry-get nil "PRIORITY"))
+                  (title (substring-no-properties (org-get-heading t t t t)))
+                  (label (+dashboard-agenda--fit title title-width))
+                  (button (with-temp-buffer
+                            (insert-text-button label
+                                                'action #'+dashboard-agenda--goto
+                                                'org-marker marker
+                                                'follow-link t
+                                                'help-echo "Jump to entry")
+                            (buffer-string))))
+             (push (concat "  "
+                           (+dashboard-agenda--label "open" 12 'shadow)
+                           " "
+                           (propertize (format "%-2s" (if priority (concat "#" priority) ""))
+                                       'face (or (+dashboard-agenda--priority-face priority)
+                                                 '+dashboard-menu-title))
+                           " "
+                           button)
+                   lines))))
+       nil existing))
+    (nreverse lines)))
+
+(defun +dashboard-agenda--upcoming-events (files today event-width)
+  "Return formatted lines for events in FILES after TODAY."
+  (let* ((seen (make-hash-table :test #'equal))
+         (events
+          (cl-loop
+           for offset from 1 to +dashboard-agenda-upcoming-days
+           append
+           (cl-loop
+            for entry in (+dashboard-agenda--entries
+                          files (+dashboard-agenda--date offset) :timestamp)
+            when (and (member (get-text-property 0 'type entry) '("timestamp" "block"))
+                      (+dashboard-agenda--active-p entry))
+            collect entry)))
+         (lines nil))
+    (dolist (entry (sort events
+                         (lambda (a b)
+                           (let ((da (+dashboard-agenda--absolute-day a))
+                                 (db (+dashboard-agenda--absolute-day b)))
+                             (if (= da db)
+                                 (string< (or (get-text-property 0 'time a) "")
+                                          (or (get-text-property 0 'time b) ""))
+                               (< da db))))))
+      (let* ((day (+dashboard-agenda--absolute-day entry))
+             (marker (+dashboard-agenda--marker entry))
+             (key (format "%S:%S:%S"
+                          (and marker (marker-buffer marker))
+                          (and marker (marker-position marker))
+                          day)))
+        (when (and day (> day today) (not (gethash key seen)))
+          (puthash key t seen)
+          (let* ((gregorian (calendar-gregorian-from-absolute day))
+                 (label (if (= day (1+ today))
+                            "Tmrw"
+                          (format-time-string
+                           "%a %e %b"
+                           (encode-time 0 0 12 (nth 1 gregorian)
+                                        (nth 0 gregorian) (nth 2 gregorian))))))
+            (push (concat "  "
+                          (+dashboard-agenda--label label 12)
+                          " "
+                          (+dashboard-agenda--button
+                           entry (+dashboard-agenda--fit (+dashboard-agenda--title entry) event-width)))
+                  lines)))))
+    (nreverse lines)))
+
+(defun +dashboard-agenda--calendar-lines ()
+  "Return eight 21-column lines for the current month."
+  (require 'calendar)
+  (let* ((today (calendar-current-date))
+         (month (nth 0 today))
+         (year (nth 2 today))
+         (first (list month 1 year))
+         (start (- (calendar-absolute-from-gregorian first)
+                   (mod (+ 6 (calendar-day-of-week first)) 7)))
+         (today-abs (calendar-absolute-from-gregorian today))
+         (title (with-temp-buffer
+                  (insert-text-button
+                   (format-time-string "%B %Y")
+                   'action (lambda (_) (+org-calendar-open))
+                   'follow-link t
+                   'help-echo "Open full calendar"
+                   'face '+dashboard-menu-title)
+                  (buffer-string)))
+         (pad (max 0 (/ (- 21 (length title)) 2))))
+    (append
+     (list (concat (make-string pad ?\s)
+                   (propertize title 'face '+dashboard-menu-title)
+                   (make-string (max 0 (- 21 (length title) pad)) ?\s)))
+     (list (concat (propertize "Mo Tu We Th Fr Sa Su" 'face 'shadow) " "))
+     (cl-loop for week from 0 below 6
+              collect (concat
+                       (cl-loop for col from 0 below 7
+                                for abs = (+ start (* week 7) col)
+                                for date = (calendar-gregorian-from-absolute abs)
+                                concat (if (= (nth 0 date) month)
+                                           (propertize (format "%2d" (nth 1 date))
+                                                       'face
+                                                       (cond ((= abs today-abs)
+                                                              'org-agenda-date-today)
+                                                             ((memq col '(5 6)) 'shadow)
+                                                             (t 'default)))
+                                         "  ")
+                                concat (if (< col 6) " " ""))
+                       " ")))))
+
+(defun +dashboard-agenda--lines ()
+  "Build the agenda widget's lines."
+  (require 'org-agenda)
+  (require 'org-modern nil t)
+  (let* ((files (org-agenda-files))
+         (win (get-buffer-window +dashboard-name))
+         (width (if win (window-body-width win) 100))
+         (calendar-p (> width 60))
+         (event-width (max 24 (- width (if calendar-p 38 15))))
+         (task-width (max 24 (- width 20)))
+         (today (org-today))
+         (last (+ today (1- +dashboard-agenda-days)))
+         (events
+          (cl-loop
+           for entry in (+dashboard-agenda--entries
+                         files (+dashboard-agenda--date 0) :timestamp)
+           when (and (member (get-text-property 0 'type entry) '("timestamp" "block"))
+                     (+dashboard-agenda--active-p entry))
+           collect entry))
+         (tasks
+          (cl-loop
+           for offset from 0 below +dashboard-agenda-days
+           append
+           (cl-loop
+            for entry in (+dashboard-agenda--entries
+                          files (+dashboard-agenda--date offset) :deadline :scheduled)
+            when (and (member (get-text-property 0 'type entry) '("deadline" "scheduled"))
+                      (get-text-property 0 'todo-state entry)
+                      (+dashboard-agenda--active-p entry)
+                      (let ((day (+dashboard-agenda--absolute-day entry)))
+                        (and day (<= (- today 7) day) (<= day last))))
+            collect entry)))
+         (seen (make-hash-table :test #'equal))
+         (task-lines nil))
+    (setq events
+          (sort events
+                (lambda (a b)
+                  (string< (or (get-text-property 0 'time a) "")
+                           (or (get-text-property 0 'time b) "")))))
+    (dolist (entry (sort tasks
+                         (lambda (a b)
+                           (< (+dashboard-agenda--absolute-day a)
+                              (+dashboard-agenda--absolute-day b)))))
+      (let* ((marker (+dashboard-agenda--marker entry))
+             (key (format "%S:%S:%S"
+                          (and marker (marker-buffer marker))
+                          (and marker (marker-position marker))
+                          (+dashboard-agenda--absolute-day entry))))
+        (unless (gethash key seen)
+          (puthash key t seen)
+          (push (+dashboard-agenda--task-line entry task-width) task-lines))))
+    (setq task-lines (nreverse task-lines))
+    (let* ((open-tasks
+            (condition-case nil
+                (+dashboard-agenda--open-tasks files task-width)
+              (error nil)))
+           (upcoming-events
+            (condition-case nil
+                (+dashboard-agenda--upcoming-events files today (max 24 (- width 16)))
+              (error nil)))
+           (today-lines
+            (append
+             (list (propertize (format "  Today · %s"
+                                       (format-time-string "%a %e %b"))
+                               'face '+dashboard-menu-title))
+             (if events
+                 (cl-loop for entry in (seq-take events +dashboard-agenda-event-limit)
+                          collect (+dashboard-agenda--event-line entry event-width))
+               (list (propertize "  Nothing scheduled" 'face 'shadow)))
+             (when (> (length events) +dashboard-agenda-event-limit)
+               (list (propertize
+                      (format "  + %d more"
+                              (- (length events) +dashboard-agenda-event-limit))
+                      'face 'shadow)))))
+           (calendar (and calendar-p (+dashboard-agenda--calendar-lines)))
+           (rows
+            (if calendar
+                (cl-loop for i from 0 below (max (length calendar)
+                                                 (length today-lines))
+                         collect (concat (or (nth i calendar)
+                                             (make-string 21 ?\s))
+                                         "  "
+                                         (or (nth i today-lines) "")))
+              today-lines)))
+      (append
+       rows
+       (list "")
+       (list (propertize "  Tasks" 'face '+dashboard-menu-title))
+       (if (or task-lines open-tasks)
+           (append
+            (seq-take task-lines +dashboard-agenda-task-limit)
+            (when (> (length task-lines) +dashboard-agenda-task-limit)
+              (list (propertize
+                     (format "  + %d more dated"
+                             (- (length task-lines) +dashboard-agenda-task-limit))
+                     'face 'shadow)))
+            (seq-take open-tasks +dashboard-agenda-open-task-limit)
+            (when (> (length open-tasks) +dashboard-agenda-open-task-limit)
+              (list (propertize
+                     (format "  + %d more open"
+                             (- (length open-tasks) +dashboard-agenda-open-task-limit))
+                     'face 'shadow))))
+         (list (propertize "  No open tasks" 'face 'shadow)))
+       (when upcoming-events
+         (append
+          (list "")
+          (list (propertize (format "  Upcoming · next %d days"
+                                    +dashboard-agenda-upcoming-days)
+                            'face '+dashboard-menu-title))
+          (seq-take upcoming-events +dashboard-agenda-upcoming-limit)
+          (when (> (length upcoming-events) +dashboard-agenda-upcoming-limit)
+            (list (propertize
+                   (format "  + %d more"
+                           (- (length upcoming-events) +dashboard-agenda-upcoming-limit))
+                   'face 'shadow)))))))))
+
+(defun +dashboard-agenda--refresh ()
+  "Rebuild the agenda cache when stale, then redraw a visible dashboard."
+  (when (or (null +dashboard-agenda-cache)
+            (>= (- (float-time) (plist-get +dashboard-agenda-cache :time))
+                +dashboard-agenda-ttl))
+    (setq +dashboard-agenda-cache
+          (list :time (float-time)
+                :lines (condition-case err
+                           (+dashboard-agenda--lines)
+                         (error
+                          (list (propertize (format "  Agenda error: %s" err)
+                                            'face 'error))))))
+    (when (get-buffer-window +dashboard-name)
+      (+dashboard-reload))))
+
+(defun +dashboard-agenda--refresh-idle ()
+  "Clear the pending marker and rebuild the cache."
+  (setq +dashboard-agenda-pending-timer nil)
+  (+dashboard-agenda--refresh))
+
+(defun +dashboard-agenda--refresh-later ()
+  "Schedule one idle rebuild unless one is already pending."
+  (unless (timerp +dashboard-agenda-pending-timer)
+    (setq +dashboard-agenda-pending-timer
+          (run-with-idle-timer 0.3 nil #'+dashboard-agenda--refresh-idle))))
+
+(defun +dashboard-widget-agenda ()
+  "Draw the cached agenda summary, rebuilding it in the background if stale."
+  (condition-case err
+      (progn
+        (+dashboard-insert
+         (string-join
+          (or (plist-get +dashboard-agenda-cache :lines)
+              (list (propertize "  Agenda loading…" 'face 'shadow)))
+          "\n"))
+        (unless (and +dashboard-agenda-cache
+                     (< (- (float-time) (plist-get +dashboard-agenda-cache :time))
+                        +dashboard-agenda-ttl))
+          (+dashboard-agenda--refresh-later)))
+    (error
+     (+dashboard-insert (propertize (format "  Agenda error: %s" err)
+                                    'face 'error)))))
+
+(defun +dashboard-agenda--periodic-check ()
+  "Rebuild the cache while the dashboard is visible and the cache is stale."
+  (when (and (get-buffer-window +dashboard-name)
+             (or (null +dashboard-agenda-cache)
+                 (>= (- (float-time) (plist-get +dashboard-agenda-cache :time))
+                     +dashboard-agenda-ttl)))
+    (+dashboard-agenda--refresh-later)))
+
+(when (boundp '+dashboard-name)
+  (unless (timerp +dashboard-agenda-refresh-timer)
+    (setq +dashboard-agenda-refresh-timer
+          (run-with-timer 60 60 #'+dashboard-agenda--periodic-check))))
+
+(defun +dashboard-agenda--invalidate-h ()
+  "Drop the agenda cache when one of the agenda files is saved."
+  (when (and buffer-file-name
+             (fboundp 'org-agenda-files)
+             (ignore-errors
+               (member (expand-file-name buffer-file-name) (org-agenda-files t))))
+    (setq +dashboard-agenda-cache nil)))
+
+(add-hook 'after-save-hook #'+dashboard-agenda--invalidate-h)
+
+(defun +dashboard-agenda--size-h (&rest _)
+  "Drop the agenda cache when the dashboard window is resized."
+  (when (get-buffer-window +dashboard-name)
+    (setq +dashboard-agenda-cache nil)))
+
+(add-hook 'window-size-change-functions #'+dashboard-agenda--size-h)
+#+end_src

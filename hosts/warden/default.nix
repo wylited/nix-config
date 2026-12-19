@@ -407,7 +407,6 @@ in
         "/var/lib/sure/sure.env" # sure encryption keys
         "/var/lib/sure/storage" # uploaded documents alongside the database dump
         "/var/backup/t3" # SQLite online backups of T3 history
-        "/var/backup/scout" # latest successful Mac T3 state copy
         "/var/lib/tailscale"
         "/var/lib/tailscale-codex"
         "/var/lib/nixos"
@@ -487,6 +486,24 @@ in
   systemd.services.borgbackup-job-critical = {
     after = [ "sure.service" "postgresql.service" ];
     requires = [ "sure.service" "postgresql.service" ];
+  };
+
+  # Reap orphaned mongodb-memory-server dirs and sockets in /tmp daily so
+  # crashed test runs cannot fill the NVMe before tmpfiles' 10d window.
+  systemd.services.tmp-mongo-mem-cleanup = {
+    description = "Clean stale orphaned /tmp/mongo-mem-* directories and sockets";
+    serviceConfig = { Type = "oneshot"; };
+    script = ''
+      while IFS= read -r -d "" p; do
+        if ! ${pkgs.psmisc}/bin/fuser -s "$p" 2>/dev/null; then
+          rm -rf -- "$p"
+        fi
+      done < <(${pkgs.findutils}/bin/find /tmp -maxdepth 1 \( -name 'mongo-mem-*' -o -name 'mongodb-*.sock' \) -mmin +360 -print0)
+    '';
+  };
+  systemd.timers.tmp-mongo-mem-cleanup = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnCalendar = "*-*-* 04:30:00 Asia/Hong_Kong"; Persistent = true; };
   };
 
   # ================= borg target: second copy of pi's vaultwarden ==============

@@ -155,7 +155,10 @@
         respond @not_tailnet 404
 
         reverse_proxy 127.0.0.1:5232
-        @cors_preflight method OPTIONS
+        @cors_preflight {
+          method OPTIONS
+          header Origin *
+        }
         respond @cors_preflight 204
         header Access-Control-Allow-Origin "*"
         header Access-Control-Allow-Methods "GET, HEAD, PUT, POST, PROPFIND, PROPPATCH, REPORT, OPTIONS, DELETE, MKCOL, MKCALENDAR, MOVE, COPY"

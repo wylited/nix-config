@@ -1,0 +1,110 @@
+#+TITLE: Doom Configuration
+#+PROPERTY: header-args:emacs-lisp :tangle config.el :results output silent
+
+Root literate config loaded by Doom's =:config literate= module.  Keep this file
+small: editor identity, theme/font selection, macOS tuning, daemon frame setup,
+and the loader for the split literate modules (=ui.org=, =org-workflow.org=,
+=dashboard.org=, =caldav.org=).
+
+* Default Editor Configuration
+
+#+begin_src emacs-lisp
+(setq user-full-name "wylited"
+      user-mail-address "wylited@gmail.com")
+#+end_src
+
+Light mode with brighter comments for legibility on =doom-ayu-light=.
+
+#+begin_src emacs-lisp
+(setq doom-ayu-light-brighter-comments t
+      doom-theme 'doom-ayu-light)
+
+;; Atkinson Hyperlegible is nice to read, Iosevka is a nice middle ground for mono fonts.
+(setq doom-font (font-spec :family "Iosevka Nerd Font Mono" :size 18)
+      doom-big-font (font-spec :family "Iosevka Nerd Font Mono" :size 26)
+      doom-variable-pitch-font (font-spec :family "Atkinson Hyperlegible" :size 18))
+
+(setq display-line-numbers-type 'relative)
+#+end_src
+
+* MacOS Performance Tuning
+
+macOS ptys buffer ~1 KiB, so compile/grep output crawls.  Make pipes the
+default instead of advising =start-process=; callers that need a pty bind
+=process-connection-type= themselves.  Read subprocess output in 1 MiB chunks.
+
+#+begin_src emacs-lisp
+(setq process-connection-type nil
+      read-process-output-max (* 1024 1024))
+#+end_src
+
+* Daemon Spawning Configs
+** Client frames
+
+Daemon-created frames don't raise by default on macOS.  Bring every new client
+frame to the front with keyboard focus.
+
+#+begin_src emacs-lisp
+(add-hook 'server-after-make-frame-hook
+          (lambda ()
+            (when (display-graphic-p)
+              (select-frame-set-input-focus (selected-frame))
+              (raise-frame (selected-frame)))))
+#+end_src
+
+** Notebook layout
+
+Snap every GUI frame to the left half of the screen, full height.
+
+#+begin_src emacs-lisp
+(setq frame-resize-pixelwise t)
+
+(defun +frame-half-screen (&optional frame)
+  "Place FRAME on the left half of its monitor, full height."
+  (setq frame (or frame (selected-frame)))
+  ;; Skip child frames (corfu/posframe tooltips): resizing those is wrong.
+  (when (and (display-graphic-p frame)
+             (null (frame-parent frame)))
+    (let ((area (frame-monitor-workarea frame))) ; (x y width height)
+      (set-frame-position frame (nth 0 area) (nth 1 area))
+      (set-frame-size frame (/ (nth 2 area) 2) (nth 3 area) t))))
+
+(add-hook 'after-make-frame-functions #'+frame-half-screen)
+;; `after-make-frame-functions' is not run for a non-daemon session's first
+;; frame, so snap that one from `window-setup-hook' as well.
+(add-hook 'window-setup-hook (lambda () (+frame-half-screen)))
+#+end_src
+
+* Split Literate Modules
+
+Each domain lives in its own =.org= file inside =doom-user-dir=.  Modules are
+tangled only when newer than their generated =.el= file, and automatically
+re-tangled on save so edits stay live.
+
+#+begin_src emacs-lisp
+(defun +doom-load-org (name)
+  "Load literate module NAME.org from `doom-user-dir', tangling only if stale."
+  (let* ((org-file (expand-file-name (concat name ".org") doom-user-dir))
+         (el-file  (expand-file-name (concat name ".el") doom-user-dir)))
+    (when (and (file-exists-p org-file)
+               (or (not (file-exists-p el-file))
+                   (file-newer-than-file-p org-file el-file)))
+      (require 'ob-tangle)
+      (org-babel-tangle-file org-file el-file))
+    (when (file-exists-p el-file)
+      (load el-file nil 'nomessage))))
+
+(defun +doom-tangle-module-on-save-h ()
+  "Re-tangle split literate modules in `doom-user-dir' on save."
+  (when (and buffer-file-name
+             (string-suffix-p ".org" buffer-file-name)
+             (file-in-directory-p buffer-file-name doom-user-dir)
+             (not (string= (file-name-nondirectory buffer-file-name) "config.org")))
+    (require 'ob-tangle)
+    (org-babel-tangle-file buffer-file-name)))
+
+(add-hook 'after-save-hook #'+doom-tangle-module-on-save-h)
+
+(dolist (mod '("ui" "org-workflow" "dashboard" "caldav"))
+  (+doom-load-org mod))
+#+end_src

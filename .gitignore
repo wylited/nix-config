@@ -1,2 +1,8 @@
 modules/attic-token.txt
 /result
+home/doom/config.el
+home/doom/ui.el
+home/doom/org-workflow.el
+home/doom/dashboard.el
+home/doom/caldav.el
+home/doom/custom.el

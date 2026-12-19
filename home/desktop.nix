@@ -45,4 +45,9 @@
   home.sessionVariables = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     FONTCONFIG_FILE = "${config.xdg.configHome}/fontconfig/fonts.conf";
   };
+
+  # Symlink ~/.config/doom directly to the checked-out literate Doom tree so
+  # Doom can tangle *.el and write custom.el while git tracks the .org sources.
+  xdg.configFile."doom".source =
+    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/research/homelab/config/home/doom";
 }
